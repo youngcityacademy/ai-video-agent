@@ -4,6 +4,8 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
 
     python -m video_agent.main scan "C:\\Videos"
     python -m video_agent.main scan "C:\\Videos" --recursive
+    python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25
+    python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30 --dry-run
     python -m video_agent.main doctor
 """
 
@@ -17,9 +19,18 @@ if __package__ in (None, ""):  # allow ``python src/video_agent/main.py``
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
+from video_agent.cutter import CutError, cut_segment
+from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg
 from video_agent.manifest import build_manifest, new_job_id, write_manifest
 from video_agent.media_scanner import MediaProbeError, discover_media, probe_media
+from video_agent.selection import (
+    SelectionError,
+    build_segment,
+    format_preview,
+    load_manifest,
+    resolve_video,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "output"
@@ -93,6 +104,100 @@ def _scan(args: argparse.Namespace) -> int:
     return 0 if not failures else 1
 
 
+def _cut(args: argparse.Namespace) -> int:
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        videos = load_manifest(args.manifest)
+        segments = []
+        for selector, start, end in args.select:
+            video = resolve_video(videos, selector)
+            segments.append(build_segment(video, start, end))
+    except SelectionError as exc:
+        print(f"Selection error: {exc}", file=sys.stderr)
+        return 2
+
+    print(format_preview(segments))
+    if args.dry_run:
+        print("Dry run: nothing was cut.")
+        return 0
+
+    job_id = new_job_id()
+    root = Path(args.output_dir).expanduser() if args.output_dir else DEFAULT_OUTPUT_DIR / "m2"
+    job_dir = root / job_id
+    clips_dir = job_dir / "clips"
+    edits_dir = job_dir / "edit_lists"
+
+    selections: list[dict[str, object]] = []
+    clips: list[dict[str, object]] = []
+    failures: list[dict[str, object]] = []
+
+    for index, segment in enumerate(segments):
+        selections.append(
+            {
+                "segment_index": index,
+                "video_index": segment.video.index,
+                "source_path": segment.video.source_path,
+                "start_seconds": segment.start,
+                "end_seconds": segment.end,
+                "duration_seconds": segment.duration,
+            }
+        )
+        print(f"  cutting [{index}] ...", end=" ")
+        try:
+            result = cut_segment(
+                tools,
+                segment,
+                clips_dir,
+                requested_mode=args.mode,
+                codec=args.codec,
+                segment_index=index,
+            )
+        except CutError as exc:
+            failures.append(
+                {
+                    "segment_index": index,
+                    "source_path": segment.video.source_path,
+                    "start_seconds": segment.start,
+                    "end_seconds": segment.end,
+                    "error": str(exc),
+                }
+            )
+            print(f"FAILED ({exc})")
+            continue
+
+        edit_list = build_clip_edit_list(
+            segment, result, job_id=job_id, source_manifest=args.manifest
+        )
+        edit_path = write_json(
+            edit_list, edits_dir / f"{result.output_path.stem}.edit.json"
+        )
+        record = dict(edit_list)
+        record["edit_list_path"] = str(edit_path)
+        clips.append(record)
+        print(f"OK -> {result.output_path.name} ({result.mode})")
+
+    manifest = build_m2_manifest(
+        job_id=job_id,
+        source_manifest=args.manifest,
+        ffmpeg_info={"path": str(tools.ffmpeg), "version": tools.ffmpeg_version},
+        ffprobe_info={"path": str(tools.ffprobe), "version": tools.ffprobe_version},
+        selections=selections,
+        clips=clips,
+        failures=failures,
+    )
+    manifest_path = write_json(manifest, job_dir / "manifest.json")
+    print(
+        f"Done: {len(clips)} clip(s) created, {len(failures)} failed. "
+        f"Job directory: {job_dir} (manifest: {manifest_path.name})"
+    )
+    return 0 if not failures else 1
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -135,7 +240,7 @@ def _is_writable(directory: Path) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="video-agent",
-        description="Scan video folders and build contact sheets + manifests.",
+        description="Scan video folders and build contact sheets + manifests, then cut clips.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -155,6 +260,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum frames per contact sheet (default 12).",
     )
     scan.set_defaults(handler=_scan)
+
+    cut = subparsers.add_parser("cut", help="Cut timestamped clips from an M1 manifest.")
+    cut.add_argument("manifest", help="Path to an M1 manifest JSON.")
+    cut.add_argument(
+        "--select",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("VIDEO", "START", "END"),
+        help=(
+            "Video index/filename/source path plus start and end timestamps "
+            "(SS, MM:SS or HH:MM:SS[.mmm]). Repeatable."
+        ),
+    )
+    cut.add_argument(
+        "--mode",
+        choices=("auto", "copy", "reencode"),
+        default="auto",
+        help="Cut strategy: auto prefers stream copy only when keyframe-aligned.",
+    )
+    cut.add_argument(
+        "--codec",
+        default="h264_mf",
+        help="Video codec used for re-encoded cuts (default h264_mf).",
+    )
+    cut.add_argument("--output-dir", default=None, help="M2 output root directory.")
+    cut.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show the edit decisions without cutting anything.",
+    )
+    cut.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+    cut.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+    cut.set_defaults(handler=_cut)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)

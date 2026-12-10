@@ -59,6 +59,56 @@ Source files are only ever read, never modified.
 Exit codes: `0` all files scanned, `1` scan finished but some files failed,
 `2` fatal problem (no FFmpeg found, bad directory).
 
+## Cutting clips (M2)
+
+Cut timestamped segments from videos listed in an M1 manifest:
+
+```powershell
+$env:PYTHONPATH = "src"
+
+# preview only - nothing is written
+python -m video_agent.main cut manifests\<job>.json --select 0 0:10 0:25 --dry-run
+
+# two segments from the same source
+python -m video_agent.main cut manifests\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30
+
+# force an accurate re-encode (or a fast stream copy)
+python -m video_agent.main cut manifests\<job>.json --select 0 10 25 --mode reencode
+python -m video_agent.main cut manifests\<job>.json --select 0 10 25 --mode copy
+```
+
+### Selection format
+
+`--select VIDEO START END` (repeatable):
+
+- `VIDEO`: manifest index (`0`), file name (`clip.mp4`) or full source path.
+  File names that match more than one entry are rejected - use the index.
+- `START` / `END`: `SS`, `SS.mmm`, `MM:SS` or `HH:MM:SS[.mmm]`.
+
+Selections are validated against the source duration: negative, reversed,
+zero-length and out-of-range segments are rejected. The M1 manifest is only
+read, never modified.
+
+### Cut modes
+
+- `auto` (default): stream copy only when the start is keyframe-aligned
+  (and the segment is at least 1 s), otherwise re-encode.
+- `copy`: fast, lossless, but cuts snap to keyframes - the clip can be
+  slightly longer than requested.
+- `reencode`: frame-accurate; uses `h264_mf` by default (override with
+  `--codec`, e.g. `mpeg4`).
+
+### M2 output structure
+
+Everything goes under `output/m2/<job-id>/`:
+
+```
+output/m2/<job-id>/
+├── clips/        <source>__<start>-<end>.mp4      (never overwrites)
+├── edit_lists/   <clip>.edit.json                 (source, timestamps, mode, codec)
+└── manifest.json (selections, clips, failures, summary)
+```
+
 ## Where results go
 
 - Contact sheets: `output\<video name>.jpg` (a numbered name is used
@@ -107,3 +157,8 @@ clips are generated in temporary directories.
 - Default Pillow bitmap font is small but legible at 100% zoom.
 - No automatic deletion/retention of old sheets or manifests.
 - Contact sheets are capped at 12 frames / 320 px thumbnails.
+- Stream-copy cuts are keyframe-bound: start/end may be off by up to one GOP.
+  Use `--mode reencode` when exact frames matter.
+- The re-encode default is `h264_mf` (MediaFoundation); quality is controlled
+  by a fixed 4 Mbps video bitrate, not CRF.
+- Cutting is sequential and single-process; long sources take time.
