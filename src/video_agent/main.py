@@ -6,6 +6,7 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main scan "C:\\Videos" --recursive
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30 --dry-run
+    python -m video_agent.main batch jobs\\batch.json --dry-run
     python -m video_agent.main doctor
 """
 
@@ -18,6 +19,8 @@ from pathlib import Path
 if __package__ in (None, ""):  # allow ``python src/video_agent/main.py``
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from video_agent.batch import BatchJobError, format_batch_plan, load_batch_job
+from video_agent.batch_runner import run_batch
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
 from video_agent.cutter import CutError, cut_segment
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
@@ -198,6 +201,37 @@ def _cut(args: argparse.Namespace) -> int:
     return 0 if not failures else 1
 
 
+def _batch(args: argparse.Namespace) -> int:
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        job = load_batch_job(args.job_file)
+    except BatchJobError as exc:
+        print(f"Batch job error: {exc}", file=sys.stderr)
+        return 2
+
+    print(format_batch_plan(job))
+    if args.dry_run:
+        print("Dry run: nothing was cut.")
+        return 0
+
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else (job.output_dir or DEFAULT_OUTPUT_DIR / "m3")
+    )
+    outcome = run_batch(job, tools, root)
+    print(
+        f"Batch {outcome.job_id}: {outcome.succeeded} clip(s) created, "
+        f"{outcome.failed} failed. EDL: {outcome.edl_path}"
+    )
+    return 0 if outcome.failed == 0 else 1
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -294,6 +328,18 @@ def build_parser() -> argparse.ArgumentParser:
     cut.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
     cut.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
     cut.set_defaults(handler=_cut)
+
+    batch = subparsers.add_parser("batch", help="Run a validated batch job descriptor.")
+    batch.add_argument("job_file", help="Path to the batch JSON descriptor.")
+    batch.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate the whole job and show the plan without cutting.",
+    )
+    batch.add_argument("--output-dir", default=None, help="M3 output root directory.")
+    batch.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+    batch.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+    batch.set_defaults(handler=_batch)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)

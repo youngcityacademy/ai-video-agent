@@ -109,6 +109,72 @@ output/m2/<job-id>/
 └── manifest.json (selections, clips, failures, summary)
 ```
 
+## Batch processing (M3)
+
+Run many cuts in one validated job:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m video_agent.main batch jobs\batch.json --dry-run
+python -m video_agent.main batch jobs\batch.json
+python -m video_agent.main batch jobs\batch.json --output-dir output\m3 --ffmpeg "..." --ffprobe "..."
+```
+
+### Batch JSON format
+
+```json
+{
+  "job_id": "product-review-1",
+  "manifest": "manifests\\<m1-job>.json",
+  "mode": "auto",
+  "codec": "h264_mf",
+  "output_dir": "output/m3",
+  "clips": [
+    { "video": 0, "start": "0:10", "end": "0:25", "name": "intro" },
+    { "video": "product.mp4", "start": 30, "end": 45, "mode": "reencode", "codec": "mpeg4" }
+  ]
+}
+```
+
+- `manifest` (required): an M1 manifest; relative paths resolve from the job file's folder.
+- `clips` (required, non-empty): `video` (index, filename or source path),
+  `start`/`end` (same timestamp syntax as M2), optional `name`,
+  optional per-clip `mode`/`codec`.
+- `job_id`, `mode`, `codec`, `output_dir` are optional job-level defaults.
+  `--output-dir` on the CLI overrides the job's `output_dir`.
+
+### Validation rules
+
+The entire job is validated before any output exists. Rejected: malformed
+JSON, unknown fields, missing required fields, empty clip list, invalid
+timestamps, reversed/zero-length/out-of-range segments, unknown source
+references, duplicate clip names, invalid modes/codecs and unsafe job IDs.
+`--dry-run` stops after this validation and prints the plan.
+
+### M3 output structure
+
+```
+output/m3/<job-id>/
+├── clips/        one .mp4 per successful clip (never overwrites)
+├── edit_lists/   per-clip edit lists (same format as M2)
+└── edl.json      combined edit decision list
+```
+
+`edl.json` contains the job ID, creation time, the job and manifest paths,
+FFmpeg/FFprobe versions, every referenced source video, a summary
+(requested / succeeded / failed) and one entry per requested clip with:
+source identifiers, start/end, requested and resolved cut mode, clip name,
+status, output path, actual output duration, edit-list path and error text
+when it failed.
+
+### Failure handling
+
+A clip that fails to cut (bad source, FFmpeg error, failed output
+verification) is recorded in the EDL and the batch continues with the
+remaining clips. The process exits `1` if any clip failed, `0` if all
+succeeded, `2` if the job itself is invalid (in which case nothing is cut).
+A job never overwrites an earlier job directory - it gets a numbered name.
+
 ## Where results go
 
 - Contact sheets: `output\<video name>.jpg` (a numbered name is used
@@ -162,3 +228,7 @@ clips are generated in temporary directories.
 - The re-encode default is `h264_mf` (MediaFoundation); quality is controlled
   by a fixed 4 Mbps video bitrate, not CRF.
 - Cutting is sequential and single-process; long sources take time.
+- Batch clips run one after another; a job is only validated up front, not
+  re-planned while running.
+- The combined EDL records failures but does not retry them - re-run the
+  failed clips as a new job.

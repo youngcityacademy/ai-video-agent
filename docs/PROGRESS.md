@@ -4,6 +4,7 @@
 
 - M1 - Media Ingestion & Contact Sheet Generator: **COMPLETE** (2026-12-10).
 - M2 - Frame Selection & Clip Cutting: **COMPLETE** (2026-12-10).
+- M3 - Batch Processing & Combined EDL: **COMPLETE** (2026-12-10).
 
 ## Completed tasks - M1
 
@@ -31,17 +32,40 @@
 - [x] M1 manifest is only read, never modified.
 - [x] M2 job outputs isolated under `output/m2/<job-id>/`.
 
+## Completed tasks - M3
+
+- [x] `batch.py`: strict batch descriptor validation (job-level and
+      per-clip), reusing M2 manifest loading, source resolution and
+      timestamp parsing; whole job validated before any output exists.
+- [x] `batch_runner.py`: sequential execution through the M2 cutter,
+      isolated `output/m3/<job-id>/` directories, numbered job dirs on
+      collision, per-clip success/failure tracking, combined EDL.
+- [x] Combined EDL with sources, requested/resolved modes, statuses,
+      output durations, edit-list paths and errors.
+- [x] Per-clip edit lists preserved (M2 format).
+- [x] CLI `batch <job.json>` with `--dry-run`, `--output-dir`,
+      `--ffmpeg`, `--ffprobe`; M1 `scan`/`doctor` and M2 `cut` unchanged.
+- [x] Optional clip names (renamed after cutting, collision-safe).
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
 
 - M1: 31 tests - all passed.
 - M2: 33 tests - all passed.
-- Total: **64 tests, 0 failures, 0 errors, 0 skipped** on this machine
+- M3: 24 tests - all passed (descriptor validation, multi-source/multi-clip
+  runs, mixed modes, partial failures, mocked FFmpeg/FFprobe failures,
+  duplicate job protection, dry-run, EDL correctness, source integrity).
+- Total: **88 tests, 0 failures, 0 errors, 0 skipped** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
-- End-to-end demo (temp folder, Unicode filename, 6 s source):
-  2 selections from the same source - one re-encoded, one stream-copied -
-  both clips + edit lists + M2 manifest generated, source SHA-256 unchanged.
+- End-to-end M3 demo (temp folder, 2 sources + 1 corrupt source,
+  5 requested clips, mixed auto/copy/reencode):
+  - dry-run created no output directory;
+  - invalid job rejected with exit 2 and a precise message;
+  - real run: 4 clips + 4 edit lists + `edl.json`, 1 corrupt source
+    recorded as failed with its FFmpeg error (exit 1);
+  - every output verified with FFprobe;
+  - source SHA-256 hashes unchanged.
 
 ## Known problems
 
@@ -57,11 +81,11 @@ Command: `python -m unittest discover -s tests`
 ## Git checkpoint
 
 - `a286055` M1: complete media ingestion and contact sheet generator
-- M2 commit created after full verification (see `git log`).
+- `c04994e` M2: add timestamp-based clip selection and FFmpeg cutting engine
+- M3 commit created after full verification (see `git log`).
 
 ## Next milestone
 
-M3 - (suggested) Batch job descriptors and CapCut-free assembly: read a job
-file describing many cuts, validate everything up front, produce all clips
-and a combined edit decision list in one run - still without AI models,
-CapCut automation or video export.
+M4 - (suggested) Sequence assembly from the combined EDL: concatenate
+selected clips in order into a single review file (or generate a CapCut/XML
+timeline description), still without AI models or automatic editing decisions.
