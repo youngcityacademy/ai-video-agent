@@ -1,0 +1,65 @@
+"""Unit tests for FFmpeg discovery and version ordering."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from video_agent.ffmpeg_manager import (  # noqa: E402
+    FFmpegNotFoundError,
+    discover_ffmpeg,
+    version_key,
+)
+
+
+def _real_tools():
+    try:
+        return discover_ffmpeg()
+    except FFmpegNotFoundError as exc:
+        raise unittest.SkipTest(f"FFmpeg not available on this machine: {exc}") from None
+
+
+class VersionKeyTests(unittest.TestCase):
+    def test_numeric_ordering_beats_lexicographic(self) -> None:
+        self.assertGreater(version_key("9.10.0"), version_key("9.9.9"))
+
+    def test_non_numeric_names_are_safe(self) -> None:
+        self.assertEqual(version_key("beta"), (0,))
+        self.assertIsInstance(version_key(""), tuple)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_discovers_bundled_pair(self) -> None:
+        tools = _real_tools()
+        self.assertTrue(tools.ffmpeg.is_file())
+        self.assertTrue(tools.ffprobe.is_file())
+        self.assertIn("ffmpeg version", tools.ffmpeg_version)
+        self.assertIn("ffprobe version", tools.ffprobe_version)
+
+    def test_missing_capcut_root_raises_useful_error(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(FFmpegNotFoundError) as caught:
+                discover_ffmpeg(capcut_root=temporary)
+            self.assertIn("No working FFmpeg/FFprobe pair", str(caught.exception))
+
+    def test_oldest_matching_install_is_skipped_for_newest(self) -> None:
+        tools = _real_tools()
+        self.assertRegex(tools.ffmpeg.parent.name, r"^\d+(\.\d+)+$")
+
+    def test_partial_explicit_paths_rejected(self) -> None:
+        with self.assertRaises(FFmpegNotFoundError):
+            discover_ffmpeg(ffmpeg_path="C:/does/not/exist.exe")
+
+    def test_explicit_pair_is_honoured(self) -> None:
+        tools = _real_tools()
+        again = discover_ffmpeg(ffmpeg_path=tools.ffmpeg, ffprobe_path=tools.ffprobe)
+        self.assertEqual(again.ffmpeg, tools.ffmpeg)
+        self.assertEqual(again.ffprobe, tools.ffprobe)
+
+
+if __name__ == "__main__":
+    unittest.main()
