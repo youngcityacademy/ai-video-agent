@@ -5,6 +5,7 @@
 - M1 - Media Ingestion & Contact Sheet Generator: **COMPLETE** (2026-12-10).
 - M2 - Frame Selection & Clip Cutting: **COMPLETE** (2026-12-10).
 - M3 - Batch Processing & Combined EDL: **COMPLETE** (2026-12-10).
+- M4 - Sequence Assembly: **COMPLETE** (2026-12-11).
 
 ## Completed tasks - M1
 
@@ -47,6 +48,23 @@
       `--ffmpeg`, `--ffprobe`; M1 `scan`/`doctor` and M2 `cut` unchanged.
 - [x] Optional clip names (renamed after cutting, collision-safe).
 
+## Completed tasks - M4
+
+- [x] `assembly.py`: M3 EDL loading and validation into an ordered plan;
+      failed entries skipped and recorded, `--strict` aborts on any failure,
+      a missing file for a successful entry aborts (never silent).
+- [x] `normalization.py`: uniform target profile (largest even canvas,
+      fps capped at 30, scale+pad, silent audio for muted clips), encoder
+      verification with a functional test, documented `mpeg4` fallback,
+      verified intermediates, one automatic retry for encoder crashes.
+- [x] `assembler.py`: probe -> profile -> normalize sequentially -> concat
+      demuxer -> FFprobe verification -> atomic rename -> report; partial
+      outputs and temp files cleaned up on failure.
+- [x] CLI `assemble <edl> [--dry-run] [--strict] [--output-dir]
+      [--resolution WxH] [--fps] [--video-bitrate] [--ffmpeg/--ffprobe]`;
+      M1-M3 commands unchanged.
+- [x] Full M1 -> M2 -> M3 -> M4 pipeline demonstrated on synthetic footage.
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -56,8 +74,17 @@ Command: `python -m unittest discover -s tests`
 - M3: 24 tests - all passed (descriptor validation, multi-source/multi-clip
   runs, mixed modes, partial failures, mocked FFmpeg/FFprobe failures,
   duplicate job protection, dry-run, EDL correctness, source integrity).
-- Total: **88 tests, 0 failures, 0 errors, 0 skipped** on this machine
+- M4: 29 tests - all passed (EDL planning, profile selection, encoder checks,
+  normalization incl. silent-audio, assembly, mocked failures, duplicate
+  protection, dry-run, CLI, source integrity).
+- Total: **117 tests, 0 failures, 0 errors, 0 skipped** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
+- Full pipeline demo (temp folder, 2 sources: 320x240 with audio and
+  480x270 silent, 4 mixed-mode clips):
+  - M1 scan OK, M3 batch OK (4 clips + EDL);
+  - M4 dry-run created nothing;
+  - M4 assembled a 480x270 @ 12 fps review MP4 (7.573 s), AAC 48 kHz stereo;
+  - full decode pass clean (playable), all source SHA-256 hashes unchanged.
 - End-to-end M3 demo (temp folder, 2 sources + 1 corrupt source,
   5 requested clips, mixed auto/copy/reencode):
   - dry-run created no output directory;
@@ -77,15 +104,22 @@ Command: `python -m unittest discover -s tests`
   - CapCut FFmpeg has no `drawtext`/`subtitles` filters (not used).
   - Console may garble Unicode names depending on the code page; files on
     disk keep correct names.
+  - The MediaFoundation encoder can crash on this old GPU; M4 retries once,
+    a second crash aborts the job (documented).
+  - Concatenated output may show a misleading `r_frame_rate` in FFprobe
+    (frame count and `avg_frame_rate` are correct).
+  - JSON saved as UTF-8 **with BOM** (PowerShell 5.1 `Set-Content -Encoding UTF8`)
+    is rejected with a clear message; save job/EDL files without a BOM.
 
 ## Git checkpoint
 
 - `a286055` M1: complete media ingestion and contact sheet generator
 - `c04994e` M2: add timestamp-based clip selection and FFmpeg cutting engine
-- M3 commit created after full verification (see `git log`).
+- `d080d4d` M3: add batch video processing and combined edit decision lists
+- M4 commit created after full verification (see `git log`).
 
 ## Next milestone
 
-M4 - (suggested) Sequence assembly from the combined EDL: concatenate
-selected clips in order into a single review file (or generate a CapCut/XML
-timeline description), still without AI models or automatic editing decisions.
+M5 - (suggested) Speech transcription and caption data: a CPU-light Whisper
+option producing per-clip transcripts and an SRT-style caption track in the
+EDL, still offline and without CapCut automation.

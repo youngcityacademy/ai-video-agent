@@ -175,6 +175,53 @@ remaining clips. The process exits `1` if any clip failed, `0` if all
 succeeded, `2` if the job itself is invalid (in which case nothing is cut).
 A job never overwrites an earlier job directory - it gets a numbered name.
 
+## Sequence assembly (M4)
+
+Turn an M3 combined EDL into one ordered, playable review MP4:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m video_agent.main assemble output\m3\<job-id>\edl.json --dry-run
+python -m video_agent.main assemble output\m3\<job-id>\edl.json
+python -m video_agent.main assemble output\m3\<job-id>\edl.json --strict
+python -m video_agent.main assemble output\m3\<job-id>\edl.json --resolution 1280x720 --fps 30
+```
+
+- The EDL clip order is preserved exactly (`clip_index` order).
+- Failed M3 entries are **skipped and recorded** in the report; `--strict`
+  aborts instead if any entry failed.
+- A successful entry whose file is missing aborts the job (never silently
+  omitted).
+- Every clip is probed, normalized (scale + pad, never stretched) and
+  verified before concatenation; the final file is verified with FFprobe and
+  only then renamed into place atomically.
+
+### Output profile
+
+One uniform profile for all clips: canvas = largest clip dimensions
+(rounded up to even), fps = highest source fps capped at 30 (both overridable
+with `--resolution` / `--fps`), H.264 via `h264_mf` at 4 Mbps
+(`--video-bitrate`), AAC 128 kbps 48 kHz stereo. Clips without audio get
+synchronized silence.
+
+`h264_mf` is verified with a functional one-frame test before any work.
+If it is unavailable, the tool falls back to `mpeg4` and records the change
+in the console output and the report (`codec_fallback_reason`) - it never
+switches silently.
+
+### M4 output structure
+
+```
+output/m4/<job-id>/
+├── review.mp4             final verified review video
+└── assembly_report.json   profile, per-clip rows, skipped clips, final info
+```
+
+The report records the source EDL, requested vs assembled counts, the
+normalization profile, one row per assembled clip (source path, normalized
+duration, whether it had audio), skipped failed entries with reasons, and
+the final output metadata (duration, resolution, codecs, size).
+
 ## Where results go
 
 - Contact sheets: `output\<video name>.jpg` (a numbered name is used
@@ -232,3 +279,9 @@ clips are generated in temporary directories.
   re-planned while running.
 - The combined EDL records failures but does not retry them - re-run the
   failed clips as a new job.
+- Assembly normalizes every clip (one encode per clip), so long sequences
+  are slow on this CPU. One automatic retry is attempted if the
+  MediaFoundation encoder crashes; a second crash aborts the job.
+- The concatenated file may report a misleading `r_frame_rate` (e.g. 60)
+  in FFprobe while the actual frame count/`avg_frame_rate` are correct -
+  a cosmetic quirk of concat-copy, playback is unaffected.

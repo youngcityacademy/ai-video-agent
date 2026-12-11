@@ -7,6 +7,7 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30 --dry-run
     python -m video_agent.main batch jobs\\batch.json --dry-run
+    python -m video_agent.main assemble output\\m3\\<job>\\edl.json --dry-run
     python -m video_agent.main doctor
 """
 
@@ -19,6 +20,13 @@ from pathlib import Path
 if __package__ in (None, ""):  # allow ``python src/video_agent/main.py``
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from video_agent.assembly import AssemblyError, format_plan, load_edl
+from video_agent.assembler import (
+    AssemblyFailed,
+    assemble,
+    build_prep,
+    format_prep,
+)
 from video_agent.batch import BatchJobError, format_batch_plan, load_batch_job
 from video_agent.batch_runner import run_batch
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
@@ -232,6 +240,56 @@ def _batch(args: argparse.Namespace) -> int:
     return 0 if outcome.failed == 0 else 1
 
 
+def _assemble(args: argparse.Namespace) -> int:
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        plan = load_edl(args.edl_path, strict=args.strict)
+    except AssemblyError as exc:
+        print(f"Assembly error: {exc}", file=sys.stderr)
+        return 2
+
+    print(format_plan(plan))
+    try:
+        prep = build_prep(
+            plan,
+            tools,
+            resolution=args.resolution,
+            fps=args.fps,
+            video_bitrate=args.video_bitrate,
+        )
+    except AssemblyFailed as exc:
+        print(f"Assembly error: {exc}", file=sys.stderr)
+        return 2
+    print(format_prep(prep))
+
+    if args.dry_run:
+        print("Dry run: nothing was assembled.")
+        return 0
+
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "m4"
+    )
+    try:
+        outcome = assemble(prep, tools, root)
+    except AssemblyFailed as exc:
+        print(f"Assembly failed: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Assembled {outcome.assembled} clip(s) "
+        f"({outcome.skipped} skipped) into {outcome.final_path} "
+        f"({outcome.duration_seconds}s). Report: {outcome.report_path}"
+    )
+    return 0
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -340,6 +398,34 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
     batch.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
     batch.set_defaults(handler=_batch)
+
+    assemble_parser = subparsers.add_parser(
+        "assemble", help="Assemble an M3 EDL into one review video."
+    )
+    assemble_parser.add_argument("edl_path", help="Path to an M3 combined EDL JSON.")
+    assemble_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate, probe and show the plan without creating anything.",
+    )
+    assemble_parser.add_argument("--output-dir", default=None, help="M4 output root directory.")
+    assemble_parser.add_argument(
+        "--resolution", default=None, help="Target canvas WxH (even numbers)."
+    )
+    assemble_parser.add_argument(
+        "--fps", type=float, default=None, help="Target frame rate."
+    )
+    assemble_parser.add_argument(
+        "--video-bitrate", default="4M", help="Video bitrate for normalization (default 4M)."
+    )
+    assemble_parser.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+    assemble_parser.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+    assemble_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Abort if the EDL contains any failed M3 clip.",
+    )
+    assemble_parser.set_defaults(handler=_assemble)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)
