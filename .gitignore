@@ -4,6 +4,9 @@ __pycache__/
 *.egg-info/
 .venv/
 
+# Local speech models (large, downloaded once)
+models/
+
 # Generated artifacts (contact sheets, manifests, job outputs)
 output/
 manifests/

@@ -222,6 +222,89 @@ normalization profile, one row per assembled clip (source path, normalized
 duration, whether it had audio), skipped failed entries with reasons, and
 the final output metadata (duration, resolution, codecs, size).
 
+## Speech transcription and captions (M5b)
+
+Local, offline speech-to-text with **faster-whisper** (`tiny.en`, CPU, int8)
+and subtitle generation mapped onto the M4 assembled timeline.
+
+### Setup
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Dependency versions are pinned in `requirements.txt`
+(faster-whisper 1.2.1, ctranslate2 4.9.3, av 19.1.0, numpy 2.5.5, Pillow 13.0.0).
+
+### Model download behaviour
+
+The ~75 MB `tiny.en` model is **not** committed. It lives in
+`models/faster-whisper` (git-ignored), or wherever `VIDEO_AGENT_MODEL_DIR`
+points. If it is missing, the first run downloads it from Hugging Face; once
+present it runs fully offline. Reusing an existing cache avoids downloading
+it again.
+
+### CLI
+
+```powershell
+# transcribe every clip of an M3 EDL
+.venv\Scripts\python.exe -m video_agent.main transcribe output\m3\<job>\edl.json
+
+# map the transcript onto the assembled video and write SRT + VTT
+.venv\Scripts\python.exe -m video_agent.main caption output\m5b\transcripts\<job>.json --assembly-report output\m4\<job>\assembly_report.json
+```
+
+`transcribe` options: `--model tiny.en`, `--model-dir`, `--threads 2`,
+`--output-dir`, `--ffmpeg/--ffprobe`.
+`caption` options: `--format srt|vtt|both`, `--output-dir`.
+
+### Output structure
+
+```
+output/m5b/
+├── transcripts/<job-id>.json       per-clip records: clip_id, clip_index, source_path,
+│                                   language, duration, text, segments (start/end/text/
+│                                   confidence), start/end times, status, error
+├── captions/<job-id>.srt           SubRip subtitles on the final timeline
+├── captions/<job-id>.vtt           WebVTT subtitles on the final timeline
+└── reports/<job-id>.caption.json   mapping summary: cues, dropped entries + reasons,
+                                    warnings, final duration, output paths
+```
+
+### How caption timing is computed
+
+Transcription runs on the **actual M3 clip files**, so segment times are
+clip-relative and already trimmed. The M4 assembly report supplies the order
+and the real normalized duration of every clip in the final video:
+
+```
+final_time = sum(normalized durations of earlier positions) + clip_relative_time
+```
+
+Cues are clamped to their clip and to the final video duration, then sorted.
+Failed or missing clips are dropped **with a recorded reason**, never silently.
+
+### CPU and memory
+
+`tiny.en` on this laptop (i5-2540M, 2 threads): ~7× realtime, ~237 MB peak
+working set. `tiny.en` is **English-focused** - it does not translate and is
+weak on other languages; for multilingual speech a larger multilingual model
+would be needed (slower on this CPU).
+
+### Known limitations and troubleshooting
+
+- Audio is decoded by FFmpeg into NumPy samples; the PyAV audio loader is not
+  used (faster-whisper 1.2.1 is incompatible with av 19.1.0 there).
+- No voice-activity detection: music or silence may produce hallucinated text.
+- Captions depend on the M4 report used. If you re-assemble the video,
+  regenerate captions with the new report.
+- Clips without audio are skipped and listed in the transcript with a reason.
+- If `transcribe` says the model is missing: check `models/faster-whisper`
+  or set `VIDEO_AGENT_MODEL_DIR`.
+- The real-model integration test is opt-in:
+  `$env:VIDEO_AGENT_REAL_MODEL_TEST='1'` (needs the local model, no internet).
+
 ## Where results go
 
 - Contact sheets: `output\<video name>.jpg` (a numbered name is used

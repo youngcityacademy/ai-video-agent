@@ -6,6 +6,8 @@
 - M2 - Frame Selection & Clip Cutting: **COMPLETE** (2026-12-10).
 - M3 - Batch Processing & Combined EDL: **COMPLETE** (2026-12-10).
 - M4 - Sequence Assembly: **COMPLETE** (2026-12-11).
+- M5a - Speech engine benchmark: **COMPLETE** (2026-12-13) - faster-whisper selected.
+- M5b - Local transcription and captions: **COMPLETE** (2026-12-13).
 
 ## Completed tasks - M1
 
@@ -65,6 +67,21 @@
       M1-M3 commands unchanged.
 - [x] Full M1 -> M2 -> M3 -> M4 pipeline demonstrated on synthetic footage.
 
+## Completed tasks - M5
+
+- [x] M5a benchmark: whisper.cpp v1.8.3 (x64 crashes - needs AVX2; 32-bit works at 0.30x
+      realtime, 206 MB) vs faster-whisper 1.2.1 (7x realtime, 237 MB); both 0% WER.
+      faster-whisper selected; reports in `output/m5a/`.
+- [x] Project-local `.venv` with pinned dependencies (requirements.txt); global Python untouched.
+- [x] `transcription.py`: FFmpeg -> float32 samples -> faster-whisper; lazy model loading;
+      per-clip records with statuses for missing/empty/corrupt audio, FFmpeg and model failures.
+- [x] `captions.py`: M4-report timeline mapping with clamping/validation, SRT + WebVTT rendering,
+      caption report with dropped entries and warnings.
+- [x] CLI `transcribe <edl>` and `caption <transcript> --assembly-report <report>`.
+- [x] Model stored in `models/faster-whisper` (git-ignored), reused from the M5a cache and
+      verified to load offline.
+- [x] Full M1 -> M5 pipeline demo on synthetic SAPI speech.
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -77,8 +94,13 @@ Command: `python -m unittest discover -s tests`
 - M4: 29 tests - all passed (EDL planning, profile selection, encoder checks,
   normalization incl. silent-audio, assembly, mocked failures, duplicate
   protection, dry-run, CLI, source integrity).
-- Total: **117 tests, 0 failures, 0 errors, 0 skipped** on this machine
+- M5b: 25 tests - 24 passed, 1 opt-in real-model test skipped by default
+  (passes when `VIDEO_AGENT_REAL_MODEL_TEST=1`; verified on this machine).
+- Total: **142 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
+- Full pipeline demo (SAPI speech, 2 sources, 3 clips): M1 scan -> M3 batch ->
+  M4 assembly (23.5 s review) -> M5 transcription (3/3 clips) -> captions
+  (5 cues, 0 dropped, 0 warnings); input SHA-256 hashes unchanged.
 - Full pipeline demo (temp folder, 2 sources: 320x240 with audio and
   480x270 silent, 4 mixed-mode clips):
   - M1 scan OK, M3 batch OK (4 clips + EDL);
@@ -120,6 +142,6 @@ Command: `python -m unittest discover -s tests`
 
 ## Next milestone
 
-M5 - (suggested) Speech transcription and caption data: a CPU-light Whisper
-option producing per-clip transcripts and an SRT-style caption track in the
-EDL, still offline and without CapCut automation.
+M6 - (suggested) Caption burn-in and export presets: render captions onto the
+review video, or export a CapCut-compatible timeline description, still
+offline and without automatic editing decisions.

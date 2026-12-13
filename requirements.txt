@@ -1,5 +1,15 @@
-# No new packages are required for M1.
-# The tool uses only the Python standard library plus these already-installed
-# packages (verified on this machine: Pillow 13.0.0, NumPy 2.5.5).
-Pillow
-numpy
+# Runtime dependencies for the AI Video Agent.
+# Install into the project virtual environment:
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt
+#
+# Speech engine (M5b): faster-whisper with the tiny.en model, CPU int8.
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+av==19.1.0
+onnxruntime==1.32.0
+tokenizers==0.23.3
+huggingface-hub==2.7.0
+
+# Media helpers
+numpy==2.5.5
+Pillow==13.0.0

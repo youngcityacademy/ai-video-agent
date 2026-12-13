@@ -1,0 +1,367 @@
+"""Local speech transcription with faster-whisper (tiny.en, CPU, int8).
+
+Audio is decoded by FFmpeg straight into float32 samples for Whisper, so the
+incompatible PyAV audio loader is never used. The model is loaded lazily -
+importing this module never loads or downloads anything.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from video_agent.ffmpeg_manager import FFmpegTools
+from video_agent.manifest import new_job_id
+
+SAMPLE_RATE = 16000
+DEFAULT_MODEL = "tiny.en"
+DEFAULT_THREADS = 2
+DEFAULT_COMPUTE_TYPE = "int8"
+DEFAULT_LANGUAGE = "en"
+MODEL_DIR_ENV = "VIDEO_AGENT_MODEL_DIR"
+
+
+class TranscriptionError(RuntimeError):
+    """Raised when the transcription engine cannot run at all."""
+
+
+@dataclass(frozen=True)
+class TranscriptSegment:
+    """One Whisper segment, relative to the start of its clip."""
+
+    id: int
+    start: float
+    end: float
+    text: str
+    avg_logprob: float | None = None
+    no_speech_prob: float | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "start": self.start,
+            "end": self.end,
+            "text": self.text,
+            "avg_logprob": self.avg_logprob,
+            "no_speech_prob": self.no_speech_prob,
+        }
+
+
+@dataclass(frozen=True)
+class ClipTranscript:
+    """Structured transcription record for one clip."""
+
+    clip_id: str
+    clip_index: int | None
+    source_path: str
+    language: str | None
+    duration: float | None
+    text: str
+    segments: tuple[TranscriptSegment, ...]
+    start_time: float | None
+    end_time: float | None
+    status: str  # success | skipped | failed
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "clip_id": self.clip_id,
+            "clip_index": self.clip_index,
+            "source_path": self.source_path,
+            "language": self.language,
+            "duration": self.duration,
+            "text": self.text,
+            "segments": [segment.to_dict() for segment in self.segments],
+            "start_time": self.start_time,
+            "end_time": self.end_time,
+            "status": self.status,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
+class TranscriptDocument:
+    """One transcription job over an EDL's clips."""
+
+    job_id: str
+    source_edl: str
+    engine: dict[str, object]
+    clips: tuple[ClipTranscript, ...]
+
+    def summary(self) -> dict[str, int]:
+        counts = {"requested": len(self.clips), "succeeded": 0, "skipped": 0, "failed": 0}
+        for clip in self.clips:
+            counts["succeeded" if clip.status == "success" else clip.status] += 1
+        return counts
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "job_id": self.job_id,
+            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "source_edl": self.source_edl,
+            "engine": self.engine,
+            "summary": self.summary(),
+            "clips": [clip.to_dict() for clip in self.clips],
+        }
+
+
+def default_model_dir() -> Path:
+    """Project-local model cache, overridable with VIDEO_AGENT_MODEL_DIR."""
+
+    override = os.environ.get(MODEL_DIR_ENV)
+    if override:
+        return Path(override).expanduser()
+    return Path(__file__).resolve().parents[2] / "models" / "faster-whisper"
+
+
+def _subprocess_flags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def first_audio_codec(ffprobe: Path, source: str | Path) -> str | None:
+    """Return the first audio codec name, None if there is no audio stream.
+
+    Unlike the M1 video probe this accepts audio-only files (e.g. WAV).
+    """
+
+    command = [
+        str(ffprobe), "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(source),
+    ]
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+            creationflags=_subprocess_flags(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TranscriptionError(f"FFprobe could not run: {exc}") from exc
+    if proc.returncode != 0:
+        lines = [line for line in (proc.stderr or "").strip().splitlines() if line.strip()]
+        reason = lines[-1] if lines else f"exit code {proc.returncode}"
+        raise TranscriptionError(f"Cannot read media file: {reason}")
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    return lines[0] if lines else None
+
+
+def extract_audio(ffmpeg: Path, source: str | Path) -> np.ndarray:
+    """Decode the first audio stream to 16 kHz mono float32 with FFmpeg."""
+
+    command = [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-ac", "1", "-ar", str(SAMPLE_RATE),
+        "-f", "f32le", "-acodec", "pcm_f32le", "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            timeout=600,
+            check=False,
+            creationflags=_subprocess_flags(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TranscriptionError(f"FFmpeg could not run: {exc}") from exc
+    if proc.returncode != 0:
+        stderr = (proc.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+        reason = stderr[-1] if stderr else f"exit code {proc.returncode}"
+        raise TranscriptionError(f"FFmpeg could not extract audio: {reason}")
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
+def _whisper_model_class():
+    from faster_whisper import WhisperModel
+
+    return WhisperModel
+
+
+def create_model(
+    model_name: str = DEFAULT_MODEL,
+    *,
+    model_dir: str | Path | None = None,
+    threads: int = DEFAULT_THREADS,
+    compute_type: str = DEFAULT_COMPUTE_TYPE,
+):
+    """Load the faster-whisper model lazily (CPU, int8 by default)."""
+
+    try:
+        whisper_model = _whisper_model_class()
+    except ImportError as exc:
+        raise TranscriptionError(
+            "faster-whisper is not installed in this Python environment."
+        ) from exc
+    directory = Path(model_dir).expanduser() if model_dir else default_model_dir()
+    try:
+        return whisper_model(
+            model_name,
+            device="cpu",
+            compute_type=compute_type,
+            cpu_threads=threads,
+            download_root=str(directory),
+        )
+    except Exception as exc:  # noqa: BLE001 - surface any engine failure
+        raise TranscriptionError(
+            f"Could not load the transcription model {model_name!r}: {exc}"
+        ) from exc
+
+
+def transcribe_samples(
+    model,
+    samples: np.ndarray,
+    *,
+    language: str = DEFAULT_LANGUAGE,
+) -> tuple[list[TranscriptSegment], object]:
+    """Run one Whisper pass over decoded samples; returns segments and info."""
+
+    segment_iter, info = model.transcribe(
+        samples, language=language, beam_size=5, vad_filter=False
+    )
+    segments: list[TranscriptSegment] = []
+    for index, segment in enumerate(segment_iter):
+        text = (segment.text or "").strip()
+        if not text:
+            continue
+        segments.append(
+            TranscriptSegment(
+                id=index,
+                start=round(float(segment.start), 3),
+                end=round(float(segment.end), 3),
+                text=text,
+                avg_logprob=round(float(segment.avg_logprob), 3)
+                if getattr(segment, "avg_logprob", None) is not None
+                else None,
+                no_speech_prob=round(float(segment.no_speech_prob), 3)
+                if getattr(segment, "no_speech_prob", None) is not None
+                else None,
+            )
+        )
+    return segments, info
+
+
+def transcribe_clip(
+    model,
+    tools: FFmpegTools,
+    *,
+    clip_id: str,
+    clip_index: int | None,
+    source_path: str | Path,
+    language: str = DEFAULT_LANGUAGE,
+) -> ClipTranscript:
+    """Transcribe one clip; every outcome is returned, never discarded."""
+
+    source = Path(source_path)
+
+    def record(status: str, error: str | None = None, **fields) -> ClipTranscript:
+        return ClipTranscript(
+            clip_id=clip_id,
+            clip_index=clip_index,
+            source_path=str(source),
+            language=fields.get("language"),
+            duration=fields.get("duration"),
+            text=fields.get("text", ""),
+            segments=tuple(fields.get("segments", ())),
+            start_time=fields.get("start_time"),
+            end_time=fields.get("end_time"),
+            status=status,
+            error=error,
+        )
+
+    if not source.is_file():
+        return record("failed", f"Clip not found: {source}")
+    try:
+        codec = first_audio_codec(tools.ffprobe, source)
+    except TranscriptionError as exc:
+        return record("failed", str(exc))
+    if codec is None:
+        return record("skipped", "Clip has no audio stream")
+    try:
+        samples = extract_audio(tools.ffmpeg, source)
+    except TranscriptionError as exc:
+        return record("failed", str(exc))
+    if samples.size == 0:
+        return record("skipped", "No audio samples decoded")
+    duration = round(samples.size / SAMPLE_RATE, 3)
+    try:
+        segments, stt_info = transcribe_samples(model, samples, language=language)
+    except Exception as exc:  # noqa: BLE001 - one bad clip must not kill the job
+        return record("failed", f"Transcription failed: {exc}", duration=duration)
+    detected = getattr(stt_info, "language", None)
+    if not segments:
+        return record(
+            "skipped", "No speech detected", duration=duration, language=detected
+        )
+    return record(
+        "success",
+        duration=duration,
+        language=detected,
+        text=" ".join(segment.text for segment in segments).strip(),
+        segments=segments,
+        start_time=segments[0].start,
+        end_time=segments[-1].end,
+    )
+
+
+def transcribe_plan(
+    plan,
+    tools: FFmpegTools,
+    model,
+    *,
+    model_name: str = DEFAULT_MODEL,
+    language: str = DEFAULT_LANGUAGE,
+    progress: Callable[[ClipTranscript], None] | None = None,
+) -> TranscriptDocument:
+    """Transcribe every clip of an M4 assembly plan (M3 EDL) in order."""
+
+    records: dict[int, ClipTranscript] = {}
+    for clip in plan.clips:
+        result = transcribe_clip(
+            model,
+            tools,
+            clip_id=f"clip_{clip.clip_index:03d}",
+            clip_index=clip.clip_index,
+            source_path=clip.path,
+            language=language,
+        )
+        records[clip.clip_index] = result
+        if progress is not None:
+            progress(result)
+    for skipped in plan.skipped:
+        records[skipped.clip_index] = ClipTranscript(
+            clip_id=f"clip_{skipped.clip_index:03d}",
+            clip_index=skipped.clip_index,
+            source_path="",
+            language=None,
+            duration=None,
+            text="",
+            segments=(),
+            start_time=None,
+            end_time=None,
+            status="skipped",
+            error=f"M3 clip failed: {skipped.error or 'unknown error'}",
+        )
+    ordered = tuple(records[index] for index in sorted(records))
+    return TranscriptDocument(
+        job_id=new_job_id(),
+        source_edl=str(plan.edl_path),
+        engine={
+            "name": "faster-whisper",
+            "model": model_name,
+            "device": "cpu",
+            "compute_type": DEFAULT_COMPUTE_TYPE,
+            "threads": DEFAULT_THREADS,
+            "language": language,
+        },
+        clips=ordered,
+    )

@@ -8,6 +8,8 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30 --dry-run
     python -m video_agent.main batch jobs\\batch.json --dry-run
     python -m video_agent.main assemble output\\m3\\<job>\\edl.json --dry-run
+    python -m video_agent.main transcribe output\\m3\\<job>\\edl.json
+    python -m video_agent.main caption output\\m5b\\transcripts\\<job>.json --assembly-report output\\m4\\<job>\\assembly_report.json
     python -m video_agent.main doctor
 """
 
@@ -29,8 +31,18 @@ from video_agent.assembler import (
 )
 from video_agent.batch import BatchJobError, format_batch_plan, load_batch_job
 from video_agent.batch_runner import run_batch
+from video_agent.captions import (
+    CaptionError,
+    build_caption_report,
+    load_assembly_timings,
+    load_transcript,
+    map_transcript,
+    render_srt,
+    render_vtt,
+    validate_cues,
+)
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
-from video_agent.cutter import CutError, cut_segment
+from video_agent.cutter import CutError, cut_segment, unique_path
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg
 from video_agent.manifest import build_manifest, new_job_id, write_manifest
@@ -41,6 +53,12 @@ from video_agent.selection import (
     format_preview,
     load_manifest,
     resolve_video,
+)
+from video_agent.transcription import (
+    DEFAULT_MODEL,
+    TranscriptionError,
+    create_model,
+    transcribe_plan,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -290,6 +308,108 @@ def _assemble(args: argparse.Namespace) -> int:
     return 0
 
 
+def _transcribe(args: argparse.Namespace) -> int:
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        plan = load_edl(args.edl_path)
+    except AssemblyError as exc:
+        print(f"Transcription error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        model = create_model(
+            args.model, model_dir=args.model_dir, threads=args.threads
+        )
+    except TranscriptionError as exc:
+        print(f"Transcription error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Transcribing {len(plan.clips)} clip(s) with {args.model} (CPU, int8) ...")
+
+    def progress(record) -> None:
+        detail = f" ({record.error})" if record.error else ""
+        print(f"  {record.clip_id}: {record.status}{detail}")
+
+    document = transcribe_plan(
+        plan, tools, model, model_name=args.model, progress=progress
+    )
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "m5b"
+    )
+    target = unique_path(root / "transcripts" / f"{document.job_id}.json")
+    write_json(document.to_dict(), target)
+    summary = document.summary()
+    print(
+        f"Done: {summary['succeeded']} transcribed, {summary['skipped']} skipped, "
+        f"{summary['failed']} failed. Transcript: {target}"
+    )
+    return 0 if summary["failed"] == 0 else 1
+
+
+def _caption(args: argparse.Namespace) -> int:
+    try:
+        transcript = load_transcript(args.transcript)
+        timings, final_duration = load_assembly_timings(args.assembly_report)
+    except CaptionError as exc:
+        print(f"Caption error: {exc}", file=sys.stderr)
+        return 2
+
+    cues, dropped = map_transcript(transcript, timings, final_duration=final_duration)
+    warnings = validate_cues(cues, final_duration)
+    for warning in warnings:
+        print(f"  warning: {warning}", file=sys.stderr)
+
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "m5b"
+    )
+    job_id = str(transcript.get("job_id") or new_job_id())
+    srt_path = vtt_path = None
+    if cues:
+        captions_dir = root / "captions"
+        captions_dir.mkdir(parents=True, exist_ok=True)
+        if args.format in ("srt", "both"):
+            srt_path = unique_path(captions_dir / f"{job_id}.srt")
+            srt_path.write_text(render_srt(cues), encoding="utf-8")
+        if args.format in ("vtt", "both"):
+            vtt_path = unique_path(captions_dir / f"{job_id}.vtt")
+            vtt_path.write_text(render_vtt(cues), encoding="utf-8")
+
+    report = build_caption_report(
+        transcript_path=args.transcript,
+        assembly_report_path=args.assembly_report,
+        cues=cues,
+        dropped=dropped,
+        warnings=warnings,
+        final_duration=final_duration,
+        srt_path=srt_path,
+        vtt_path=vtt_path,
+    )
+    report_path = unique_path(root / "reports" / f"{job_id}.caption.json")
+    write_json(report, report_path)
+    if not cues:
+        print(
+            f"No caption cues could be mapped ({len(dropped)} dropped). "
+            f"Report: {report_path}",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"Captions: {len(cues)} cues, {len(dropped)} dropped, "
+        f"{len(warnings)} warning(s). SRT: {srt_path} VTT: {vtt_path} "
+        f"Report: {report_path}"
+    )
+    return 0
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -426,6 +546,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Abort if the EDL contains any failed M3 clip.",
     )
     assemble_parser.set_defaults(handler=_assemble)
+
+    transcribe = subparsers.add_parser(
+        "transcribe", help="Transcribe an M3 EDL's clips locally (faster-whisper)."
+    )
+    transcribe.add_argument("edl_path", help="Path to an M3 combined EDL JSON.")
+    transcribe.add_argument(
+        "--model", default=DEFAULT_MODEL, help="Whisper model name (default tiny.en)."
+    )
+    transcribe.add_argument(
+        "--model-dir", default=None, help="Local model cache directory."
+    )
+    transcribe.add_argument(
+        "--threads", type=int, default=2, help="CPU inference threads (default 2)."
+    )
+    transcribe.add_argument("--output-dir", default=None, help="M5b output root.")
+    transcribe.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+    transcribe.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+    transcribe.set_defaults(handler=_transcribe)
+
+    caption = subparsers.add_parser(
+        "caption", help="Map a transcript onto the assembled timeline; write SRT/VTT."
+    )
+    caption.add_argument("transcript", help="Transcript JSON from the transcribe command.")
+    caption.add_argument(
+        "--assembly-report", required=True, help="M4 assembly_report.json path."
+    )
+    caption.add_argument(
+        "--format", choices=("srt", "vtt", "both"), default="both", help="Subtitle format."
+    )
+    caption.add_argument("--output-dir", default=None, help="M5b output root.")
+    caption.set_defaults(handler=_caption)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)
