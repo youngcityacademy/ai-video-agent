@@ -7,10 +7,14 @@ caption time = clip offset in the final video + clip-relative segment time.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 MIN_CUE_SECONDS = 0.05
+MAX_LINE_CHARS = 42
+MAX_LINES = 2
+MIN_CUE_DURATION = 1.0
+MIN_REFINED_CUE = 0.2
 
 
 class CaptionError(ValueError):
@@ -244,6 +248,110 @@ def validate_cues(cues: list[TimelineCue], final_duration: float | None) -> list
     return warnings
 
 
+def wrap_lines(text: str, width: int = MAX_LINE_CHARS) -> list[str]:
+    """Greedy word wrap into lines no longer than ``width`` (except long words)."""
+
+    lines: list[str] = []
+    current = ""
+    for word in text.split():
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= width or not current:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
+def wrap_text(text: str, width: int = MAX_LINE_CHARS) -> str:
+    """Wrap caption text into reading-friendly lines."""
+
+    return "\n".join(wrap_lines(text, width))
+
+
+def refine_cues(
+    cues: list[TimelineCue],
+    *,
+    final_duration: float | None = None,
+    min_duration: float = MIN_CUE_DURATION,
+) -> tuple[list[TimelineCue], list[dict[str, object]]]:
+    """Make cues readable without moving them outside their original spans.
+
+    Long cues are split proportionally *inside* their own interval, text is
+    wrapped, overlaps are trimmed or dropped, and very short cues are
+    extended into following silence only. Every change is recorded.
+    """
+
+    adjustments: list[dict[str, object]] = []
+
+    def note(action: str, reason: str, before: dict, after: dict) -> None:
+        adjustments.append({"action": action, "reason": reason, "before": before, "after": after})
+
+    expanded: list[TimelineCue] = []
+    for cue in cues:
+        text = " ".join(cue.text.split())
+        lines = wrap_lines(text)
+        if len(lines) <= MAX_LINES:
+            wrapped = "\n".join(lines)
+            if wrapped != cue.text:
+                note("wrapped", "wrapped to reading width", {"text": cue.text}, {"text": wrapped})
+            expanded.append(replace(cue, text=wrapped))
+            continue
+        chunks = [
+            "\n".join(lines[index : index + MAX_LINES])
+            for index in range(0, len(lines), MAX_LINES)
+        ]
+        total = sum(len(chunk.replace("\n", " ")) for chunk in chunks) or 1
+        span = cue.end - cue.start
+        cursor = cue.start
+        for chunk in chunks:
+            share = span * len(chunk.replace("\n", " ")) / total
+            start, end = cursor, min(cursor + share, cue.end)
+            cursor = end
+            expanded.append(
+                replace(
+                    cue,
+                    start=round(start, 3),
+                    end=round(end, 3),
+                    text=chunk,
+                )
+            )
+        note(
+            "split",
+            f"long text split into {len(chunks)} cues inside the original span",
+            {"start": cue.start, "end": cue.end, "text": cue.text},
+            {"count": len(chunks)},
+        )
+
+    result: list[TimelineCue] = []
+    for position, cue in enumerate(expanded):
+        start, end = cue.start, cue.end
+        if result and start < result[-1].end:
+            new_start = result[-1].end
+            if end - new_start < MIN_REFINED_CUE:
+                note("dropped", "overlaps the previous cue", {"start": start, "end": end, "text": cue.text}, {})
+                continue
+            note("trimmed", "start moved after the previous cue", {"start": start, "end": end}, {"start": new_start, "end": end})
+            start = new_start
+        if end - start < min_duration:
+            next_start = expanded[position + 1].start if position + 1 < len(expanded) else None
+            limit = next_start - 0.05 if next_start is not None else float("inf")
+            if final_duration is not None:
+                limit = min(limit, final_duration)
+            new_end = min(start + min_duration, limit)
+            if new_end > end:
+                note("extended", "short cue extended into following silence", {"start": start, "end": end}, {"start": start, "end": round(new_end, 3)})
+                end = new_end
+        result.append(
+            replace(cue, start=round(start, 3), end=round(end, 3))
+        )
+
+    reindexed = [replace(cue, index=index) for index, cue in enumerate(result, start=1)]
+    return reindexed, adjustments
+
+
 def _clock(seconds: float, separator: str) -> str:
     milliseconds = int(round(max(seconds, 0.0) * 1000))
     hours, remainder = divmod(milliseconds, 3_600_000)
@@ -286,9 +394,11 @@ def build_caption_report(
     final_duration: float | None,
     srt_path: str | Path | None,
     vtt_path: str | Path | None,
+    adjustments: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Structured record of one caption job."""
 
+    changes = adjustments or []
     return {
         "schema_version": 1,
         "milestone": "M5b",
@@ -298,10 +408,12 @@ def build_caption_report(
             "cues": len(cues),
             "dropped": len(dropped),
             "warnings": len(warnings),
+            "adjustments": len(changes),
             "final_duration_seconds": final_duration,
         },
         "outputs": {"srt": str(srt_path) if srt_path else None, "vtt": str(vtt_path) if vtt_path else None},
         "warnings": warnings,
         "dropped": dropped,
+        "adjustments": changes,
         "cues": [cue.to_dict() for cue in cues],
     }

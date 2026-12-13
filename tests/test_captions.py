@@ -17,6 +17,7 @@ from video_agent.captions import (  # noqa: E402
     load_assembly_timings,
     load_transcript,
     map_transcript,
+    refine_cues,
     render_srt,
     render_vtt,
     validate_cues,
@@ -172,6 +173,82 @@ def _timing(position: int, clip_index: int, duration: float, offset: float):
     from video_agent.captions import ClipTiming
 
     return ClipTiming(position=position, clip_index=clip_index, offset=offset, duration=duration)
+
+
+class RefinementTests(unittest.TestCase):
+    def test_long_text_is_split_within_the_original_span(self) -> None:
+        text = ("word " * 40).strip()  # ~200 chars
+        cues = [TimelineCue(1, 2.0, 8.0, text, 0)]
+        refined, adjustments = refine_cues(cues, final_duration=8.0)
+        self.assertGreater(len(refined), 1)
+        self.assertEqual(refined[0].start, 2.0)
+        self.assertAlmostEqual(refined[-1].end, 8.0, places=3)
+        for cue in refined:
+            lines = cue.text.splitlines()
+            self.assertLessEqual(len(lines), 2)
+            self.assertTrue(all(len(line) <= 42 for line in lines))
+            self.assertGreater(cue.end, cue.start)
+        self.assertIn("split", [entry["action"] for entry in adjustments])
+
+    def test_short_cue_is_extended_into_silence(self) -> None:
+        refined, adjustments = refine_cues([TimelineCue(1, 1.0, 1.2, "hi", 0)])
+        self.assertAlmostEqual(refined[0].end, 2.0, places=3)
+        self.assertEqual(adjustments[0]["action"], "extended")
+
+    def test_extension_respects_next_cue_and_final_duration(self) -> None:
+        cues = [
+            TimelineCue(1, 0.0, 0.2, "a", 0),
+            TimelineCue(2, 0.4, 0.8, "b", 0),
+        ]
+        refined, _ = refine_cues(cues, final_duration=0.9)
+        self.assertLessEqual(refined[0].end, 0.351)
+        self.assertAlmostEqual(refined[1].end, 0.9, places=3)
+
+    def test_overlap_is_trimmed_and_tiny_cue_dropped(self) -> None:
+        cues = [
+            TimelineCue(1, 0.0, 2.0, "first", 0),
+            TimelineCue(2, 1.5, 3.0, "second", 0),
+            TimelineCue(3, 1.9, 2.0, "tiny", 0),
+        ]
+        refined, adjustments = refine_cues(cues)
+        self.assertEqual(refined[0].end, 2.0)
+        self.assertGreaterEqual(refined[1].start, 2.0)
+        actions = [entry["action"] for entry in adjustments]
+        self.assertIn("trimmed", actions)
+        self.assertIn("dropped", actions)
+        self.assertTrue(all(cue.end > cue.start for cue in refined))
+
+    def test_text_is_wrapped_without_splitting(self) -> None:
+        cue = TimelineCue(1, 0.0, 3.0, "alpha " * 12, 0)  # 72 chars, fits one cue
+        refined, adjustments = refine_cues([cue])
+        self.assertEqual(len(refined), 1)
+        self.assertEqual(len(refined[0].text.splitlines()), 2)
+        self.assertEqual(adjustments[0]["action"], "wrapped")
+
+    def test_srt_and_vtt_are_consistent(self) -> None:
+        cues = [TimelineCue(1, 0.0, 1.0, "same text", 0)]
+        srt = render_srt(cues)
+        vtt = render_vtt(cues)
+        self.assertIn("00:00:00,000 --> 00:00:01,000", srt)
+        self.assertIn("00:00:00.000 --> 00:00:01.000", vtt)
+        for text in ("same text",):
+            self.assertIn(text, srt)
+            self.assertIn(text, vtt)
+
+    def test_adjustments_are_recorded_in_the_report(self) -> None:
+        report = build_caption_report(
+            transcript_path="t.json",
+            assembly_report_path="r.json",
+            cues=[TimelineCue(1, 0.0, 1.0, "x", 0)],
+            dropped=[],
+            warnings=[],
+            final_duration=1.0,
+            srt_path=None,
+            vtt_path=None,
+            adjustments=[{"action": "split", "reason": "test", "before": {}, "after": {}}],
+        )
+        self.assertEqual(report["summary"]["adjustments"], 1)
+        self.assertEqual(report["adjustments"][0]["action"], "split")
 
 
 class RenderTests(unittest.TestCase):

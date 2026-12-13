@@ -285,6 +285,50 @@ final_time = sum(normalized durations of earlier positions) + clip_relative_time
 Cues are clamped to their clip and to the final video duration, then sorted.
 Failed or missing clips are dropped **with a recorded reason**, never silently.
 
+### Speech activity detection and quality flags (M5c)
+
+VAD is **on by default** using the Silero VAD model bundled inside
+faster-whisper (1.2 MB, loaded offline through the already-installed
+onnxruntime - no download, no new dependency). It trims long silence before
+Whisper runs and avoids hallucinated text on silence or music. Disable it
+with `--no-vad`. If VAD cannot initialize, the job continues without it and
+the reason is recorded in the transcript's `engine.vad` field; if a clip's
+VAD pass fails, that clip is retried once without VAD and the fallback is
+recorded in its `warnings`.
+
+Segments are validated and annotated, never silently rewritten:
+
+- empty text, invalid/non-positive timestamps are dropped (with warnings);
+- timestamps outside the clip are clamped;
+- uncertain segments are kept but flagged: `high_no_speech`,
+  `low_confidence`, `high_compression`, `repeated_text`.
+
+Flags are **indicators, not probabilities of correctness** - `avg_logprob`
+and `no_speech_prob` are raw engine values, not calibrated confidence.
+
+### Caption refinement (M5c)
+
+Before rendering, mapped cues are refined inside their own time spans:
+
+- long text is split into several cues proportionally within the original
+  interval (never outside it);
+- text is wrapped to at most 2 lines of 42 characters;
+- overlaps are trimmed (or the cue dropped if nothing usable remains);
+- very short cues are extended into following silence only, up to 1 s,
+  never past the next cue or the final video duration.
+
+Every change is listed under `adjustments` in the caption report. SRT and
+VTT are rendered from the same refined cue list, so they always agree.
+
+### Measured effect of VAD (same audio, tiny.en, 2 threads)
+
+| Sample | M5b (no VAD) | M5c (VAD) |
+|---|---|---|
+| ~40 s padded speech | 7.94 s, 4 segments | 3.48 s, 4 segments, same text |
+| 10 s silence | 2.91 s, hallucinated "You" | 0.26 s, skipped |
+| 5 s music/noise | 2.99 s, junk "." segment | 0.23 s, skipped |
+| Peak working set | 240.8 MB | 260.2 MB |
+
 ### CPU and memory
 
 `tiny.en` on this laptop (i5-2540M, 2 threads): ~7× realtime, ~237 MB peak

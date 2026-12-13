@@ -37,6 +37,7 @@ from video_agent.captions import (
     load_assembly_timings,
     load_transcript,
     map_transcript,
+    refine_cues,
     render_srt,
     render_vtt,
     validate_cues,
@@ -336,7 +337,12 @@ def _transcribe(args: argparse.Namespace) -> int:
         print(f"  {record.clip_id}: {record.status}{detail}")
 
     document = transcribe_plan(
-        plan, tools, model, model_name=args.model, progress=progress
+        plan,
+        tools,
+        model,
+        model_name=args.model,
+        vad=not args.no_vad,
+        progress=progress,
     )
     root = (
         Path(args.output_dir).expanduser()
@@ -361,7 +367,8 @@ def _caption(args: argparse.Namespace) -> int:
         print(f"Caption error: {exc}", file=sys.stderr)
         return 2
 
-    cues, dropped = map_transcript(transcript, timings, final_duration=final_duration)
+    mapped, dropped = map_transcript(transcript, timings, final_duration=final_duration)
+    cues, adjustments = refine_cues(mapped, final_duration=final_duration)
     warnings = validate_cues(cues, final_duration)
     for warning in warnings:
         print(f"  warning: {warning}", file=sys.stderr)
@@ -392,6 +399,7 @@ def _caption(args: argparse.Namespace) -> int:
         final_duration=final_duration,
         srt_path=srt_path,
         vtt_path=vtt_path,
+        adjustments=adjustments,
     )
     report_path = unique_path(root / "reports" / f"{job_id}.caption.json")
     write_json(report, report_path)
@@ -559,6 +567,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     transcribe.add_argument(
         "--threads", type=int, default=2, help="CPU inference threads (default 2)."
+    )
+    transcribe.add_argument(
+        "--no-vad",
+        action="store_true",
+        help="Disable speech activity detection (VAD is on by default).",
     )
     transcribe.add_argument("--output-dir", default=None, help="M5b output root.")
     transcribe.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")

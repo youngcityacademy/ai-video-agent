@@ -51,6 +51,21 @@ def _make_video(ffmpeg: Path, destination: Path, *, duration: int = 3, audio: bo
     subprocess.run(command, capture_output=True, text=True, timeout=180, check=True)
 
 
+class RecordingFakeModel:
+    """FakeModel that records call kwargs and can fail only when VAD is on."""
+
+    def __init__(self, segments=None, *, fail_when_vad: bool = False):
+        self._inner = FakeModel(segments)
+        self._fail_when_vad = fail_when_vad
+        self.calls: list[dict] = []
+
+    def transcribe(self, samples, **kwargs):
+        self.calls.append(dict(kwargs))
+        if self._fail_when_vad and kwargs.get("vad_filter"):
+            raise RuntimeError("VAD exploded")
+        return self._inner.transcribe(samples, **kwargs)
+
+
 class FakeModel:
     """Stands in for faster-whisper's WhisperModel."""
 
@@ -100,7 +115,8 @@ class TranscriptionTests(unittest.TestCase):
         self.assertEqual(record.language, "en")
         self.assertEqual(len(record.segments), 2)
         self.assertEqual(record.text, "Hello there from the test")
-        self.assertEqual((record.start_time, record.end_time), (0.5, 3.25))
+        self.assertEqual(record.start_time, 0.5)
+        self.assertLessEqual(record.end_time, record.duration)
         self.assertAlmostEqual(record.duration or 0, 3.0, delta=0.3)
 
     def test_empty_audio_is_skipped(self) -> None:
@@ -166,6 +182,129 @@ class TranscriptionTests(unittest.TestCase):
         with mock.patch.object(transcription_module, "_whisper_model_class", return_value=broken):
             with self.assertRaises(TranscriptionError):
                 create_model()
+
+    # ---- M5c: VAD and quality handling ----
+
+    def test_vad_is_requested_by_default(self) -> None:
+        model = RecordingFakeModel()
+        record = transcribe_clip(
+            model, self.tools, clip_id="c", clip_index=0, source_path=self.video
+        )
+        self.assertEqual(record.status, "success")
+        self.assertTrue(model.calls[0]["vad_filter"])
+
+    def test_vad_can_be_disabled(self) -> None:
+        model = RecordingFakeModel()
+        transcribe_clip(
+            model, self.tools, clip_id="c", clip_index=0, source_path=self.video, vad=False
+        )
+        self.assertFalse(model.calls[0]["vad_filter"])
+
+    def test_vad_failure_falls_back_and_is_recorded(self) -> None:
+        model = RecordingFakeModel(fail_when_vad=True)
+        record = transcribe_clip(
+            model, self.tools, clip_id="c", clip_index=0, source_path=self.video, vad=True
+        )
+        self.assertEqual(record.status, "success")
+        self.assertEqual(len(model.calls), 2)
+        self.assertTrue(any("without VAD" in warning for warning in record.warnings))
+
+    def test_vad_unavailable_disables_it_for_the_job(self) -> None:
+        edl = self.root / "vad_edl.json"
+        edl.write_text(
+            json.dumps(
+                {
+                    "milestone": "M3",
+                    "clips": [
+                        {"clip_index": 0, "status": "success", "output_path": str(self.video)}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with mock.patch.object(
+            transcription_module, "vad_available", return_value=(False, "onnx missing")
+        ):
+            document = transcribe_plan(
+                load_edl(edl), self.tools, RecordingFakeModel(), vad=True
+            )
+        self.assertFalse(document.engine["vad"]["enabled"])
+        self.assertEqual(document.engine["vad"]["reason"], "onnx missing")
+
+    def test_vad_available_on_this_machine(self) -> None:
+        available, reason = transcription_module.vad_available()
+        self.assertTrue(available, reason)
+
+    def test_speech_regions_and_timestamps_are_preserved(self) -> None:
+        segments = [
+            SimpleNamespace(start=0.5, end=1.0, text=" first region", avg_logprob=-0.2, no_speech_prob=0.01),
+            SimpleNamespace(start=2.0, end=2.5, text=" second region", avg_logprob=-0.2, no_speech_prob=0.01),
+        ]
+        record = transcribe_clip(
+            FakeModel(segments), self.tools, clip_id="c", clip_index=0, source_path=self.video
+        )
+        self.assertEqual(
+            [(segment.start, segment.end) for segment in record.segments],
+            [(0.5, 1.0), (2.0, 2.5)],
+        )
+
+    def test_uncertain_segments_are_flagged_not_removed(self) -> None:
+        segments = [
+            SimpleNamespace(
+                start=0.2, end=0.8, text=" applause", avg_logprob=-1.5,
+                no_speech_prob=0.9, compression_ratio=3.1,
+            )
+        ]
+        record = transcribe_clip(
+            FakeModel(segments), self.tools, clip_id="c", clip_index=0, source_path=self.video
+        )
+        self.assertEqual(len(record.segments), 1)
+        flags = set(record.segments[0].flags)
+        self.assertTrue({"high_no_speech", "low_confidence", "high_compression"} <= flags)
+        self.assertEqual(record.segments[0].no_speech_prob, 0.9)
+
+    def test_repeated_text_is_flagged(self) -> None:
+        segments = [
+            SimpleNamespace(start=0.1, end=0.5, text=" Thank you.", avg_logprob=-0.5, no_speech_prob=0.1),
+            SimpleNamespace(start=0.6, end=1.0, text=" Thank you.", avg_logprob=-0.5, no_speech_prob=0.1),
+        ]
+        record = transcribe_clip(
+            FakeModel(segments), self.tools, clip_id="c", clip_index=0, source_path=self.video
+        )
+        self.assertEqual(len(record.segments), 2)
+        self.assertIn("repeated_text", record.segments[1].flags)
+
+    def test_invalid_timestamps_are_dropped_or_clamped(self) -> None:
+        segments = [
+            SimpleNamespace(start=3.0, end=1.0, text=" reversed", avg_logprob=-0.2, no_speech_prob=0.1),
+            SimpleNamespace(start=-1.0, end=1.0, text=" negative", avg_logprob=-0.2, no_speech_prob=0.1),
+        ]
+        record = transcribe_clip(
+            FakeModel(segments), self.tools, clip_id="c", clip_index=0, source_path=self.video
+        )
+        self.assertEqual(len(record.segments), 1)
+        self.assertEqual((record.segments[0].start, record.segments[0].end), (0.0, 1.0))
+        self.assertTrue(any("dropped" in warning for warning in record.warnings))
+
+    def test_very_short_audio(self) -> None:
+        with mock.patch.object(
+            transcription_module, "extract_audio", return_value=np.zeros(1000, dtype=np.float32)
+        ):
+            record = transcribe_clip(
+                FakeModel([SimpleNamespace(start=0.0, end=0.05, text=" hi", avg_logprob=-0.2, no_speech_prob=0.1)]),
+                self.tools, clip_id="c", clip_index=0, source_path=self.video,
+            )
+        self.assertEqual(record.status, "success")
+        self.assertAlmostEqual(record.duration or 0, 0.0625, places=2)
+
+    def test_silence_only_audio_has_no_segments(self) -> None:
+        # A VAD-aware fake: silence yields no segments when VAD is on.
+        record = transcribe_clip(
+            FakeModel(segments=[]), self.tools,
+            clip_id="c", clip_index=0, source_path=self.video,
+        )
+        self.assertEqual(record.status, "skipped")
+        self.assertIn("No speech", record.error)
 
     def test_multiple_clips_document_keeps_order_and_failures(self) -> None:
         edl = self.root / "edl.json"

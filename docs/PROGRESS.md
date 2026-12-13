@@ -8,6 +8,7 @@
 - M4 - Sequence Assembly: **COMPLETE** (2026-12-11).
 - M5a - Speech engine benchmark: **COMPLETE** (2026-12-13) - faster-whisper selected.
 - M5b - Local transcription and captions: **COMPLETE** (2026-12-13).
+- M5c - Transcription quality and reliability: **COMPLETE** (2026-12-13).
 
 ## Completed tasks - M1
 
@@ -82,6 +83,21 @@
       verified to load offline.
 - [x] Full M1 -> M5 pipeline demo on synthetic SAPI speech.
 
+## Completed tasks - M5c
+
+- [x] VAD integrated via faster-whisper's bundled Silero model (offline, onnxruntime,
+      no new dependency, no download); enabled by default with `--no-vad` opt-out.
+- [x] VAD availability checked per job; per-clip retry without VAD on failure,
+      both recorded (never silently).
+- [x] Segment validation: empty/invalid timestamps dropped with warnings,
+      out-of-range timestamps clamped; uncertain segments flagged
+      (`high_no_speech`, `low_confidence`, `high_compression`, `repeated_text`)
+      instead of rewritten or deleted.
+- [x] Caption refinement: proportional splitting inside the original span,
+      2-line/42-char wrapping, overlap trimming/dropping, short-cue extension
+      into silence, every adjustment recorded in the caption report.
+- [x] Benchmark M5b vs M5c on identical audio (see below).
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -96,8 +112,17 @@ Command: `python -m unittest discover -s tests`
   protection, dry-run, CLI, source integrity).
 - M5b: 25 tests - 24 passed, 1 opt-in real-model test skipped by default
   (passes when `VIDEO_AGENT_REAL_MODEL_TEST=1`; verified on this machine).
-- Total: **142 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- M5c: 18 tests - all passed (VAD on/off, VAD-unavailable job fallback,
+  per-clip VAD retry, region/timestamp preservation, quality flags, repeated
+  text, invalid timestamps, very short audio, caption split/wrap/overlap/
+  extension, SRT-VTT consistency, adjustments in report).
+- Total: **161 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
+- M5c benchmark (same audio, tiny.en, 2 threads):
+  - padded speech: M5b 7.94 s -> M5c 3.48 s (same 4 segments, same text);
+  - silence: M5b hallucinated "You" -> M5c skipped (0.26 s);
+  - music/noise: M5b junk "." segment -> M5c skipped (0.23 s);
+  - peak working set: 240.8 MB -> 260.2 MB.
 - Full pipeline demo (SAPI speech, 2 sources, 3 clips): M1 scan -> M3 batch ->
   M4 assembly (23.5 s review) -> M5 transcription (3/3 clips) -> captions
   (5 cues, 0 dropped, 0 warnings); input SHA-256 hashes unchanged.

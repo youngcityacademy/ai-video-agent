@@ -7,7 +7,9 @@ importing this module never loads or downloads anything.
 
 from __future__ import annotations
 
+import math
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
@@ -31,6 +33,12 @@ class TranscriptionError(RuntimeError):
     """Raised when the transcription engine cannot run at all."""
 
 
+# Flag thresholds: indicators, NOT probabilities of correctness.
+HIGH_NO_SPEECH = 0.6
+LOW_CONFIDENCE_LOGPROB = -1.0
+HIGH_COMPRESSION_RATIO = 2.4
+
+
 @dataclass(frozen=True)
 class TranscriptSegment:
     """One Whisper segment, relative to the start of its clip."""
@@ -41,6 +49,8 @@ class TranscriptSegment:
     text: str
     avg_logprob: float | None = None
     no_speech_prob: float | None = None
+    compression_ratio: float | None = None
+    flags: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -50,6 +60,8 @@ class TranscriptSegment:
             "text": self.text,
             "avg_logprob": self.avg_logprob,
             "no_speech_prob": self.no_speech_prob,
+            "compression_ratio": self.compression_ratio,
+            "flags": list(self.flags),
         }
 
 
@@ -68,6 +80,7 @@ class ClipTranscript:
     end_time: float | None
     status: str  # success | skipped | failed
     error: str | None = None
+    warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -82,6 +95,7 @@ class ClipTranscript:
             "end_time": self.end_time,
             "status": self.status,
             "error": self.error,
+            "warnings": list(self.warnings),
         }
 
 
@@ -217,37 +231,97 @@ def create_model(
         ) from exc
 
 
+def vad_available() -> tuple[bool, str | None]:
+    """Check the bundled Silero VAD can initialize (offline, no download)."""
+
+    try:
+        from faster_whisper.vad import get_vad_model
+
+        get_vad_model()
+        return True, None
+    except Exception as exc:  # noqa: BLE001 - report any VAD problem
+        return False, f"VAD unavailable: {exc}"
+
+
+def _finite(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def transcribe_samples(
     model,
     samples: np.ndarray,
     *,
     language: str = DEFAULT_LANGUAGE,
-) -> tuple[list[TranscriptSegment], object]:
-    """Run one Whisper pass over decoded samples; returns segments and info."""
+    vad: bool = True,
+) -> tuple[list[TranscriptSegment], object, list[str]]:
+    """Run one Whisper pass over decoded samples.
 
-    segment_iter, info = model.transcribe(
-        samples, language=language, beam_size=5, vad_filter=False
-    )
+    Returns validated segments, the engine info object and warnings.
+    Empty/invalid segments are dropped with a warning; uncertain segments
+    are kept but flagged (flags are indicators, not probabilities).
+    """
+
+    kwargs: dict[str, object] = {"language": language, "beam_size": 5}
+    if vad:
+        kwargs["vad_filter"] = True
+    else:
+        kwargs["vad_filter"] = False
+    segment_iter, info = model.transcribe(samples, **kwargs)
+
+    duration = samples.size / SAMPLE_RATE
     segments: list[TranscriptSegment] = []
+    warnings: list[str] = []
+    previous_text: str | None = None
     for index, segment in enumerate(segment_iter):
         text = (segment.text or "").strip()
         if not text:
+            warnings.append(f"segment {index}: empty text dropped")
             continue
+        start = _finite(getattr(segment, "start", None))
+        end = _finite(getattr(segment, "end", None))
+        if start is None or end is None:
+            warnings.append(f"segment {index}: invalid timestamps dropped")
+            continue
+        clamped_start = max(0.0, start)
+        clamped_end = min(end, duration)
+        if clamped_end <= clamped_start:
+            warnings.append(f"segment {index}: non-positive duration dropped")
+            continue
+        if (clamped_start, clamped_end) != (start, round(end, 6)):
+            warnings.append(f"segment {index}: timestamps clamped to the clip")
+
+        avg_logprob = _finite(getattr(segment, "avg_logprob", None))
+        no_speech = _finite(getattr(segment, "no_speech_prob", None))
+        compression = _finite(getattr(segment, "compression_ratio", None))
+        flags: list[str] = []
+        if no_speech is not None and no_speech >= HIGH_NO_SPEECH:
+            flags.append("high_no_speech")
+        if avg_logprob is not None and avg_logprob <= LOW_CONFIDENCE_LOGPROB:
+            flags.append("low_confidence")
+        if compression is not None and compression >= HIGH_COMPRESSION_RATIO:
+            flags.append("high_compression")
+        normalized = re.sub(r"\W+", " ", text.lower()).strip()
+        if previous_text is not None and normalized == previous_text:
+            flags.append("repeated_text")
+        previous_text = normalized
+
         segments.append(
             TranscriptSegment(
                 id=index,
-                start=round(float(segment.start), 3),
-                end=round(float(segment.end), 3),
+                start=round(clamped_start, 3),
+                end=round(clamped_end, 3),
                 text=text,
-                avg_logprob=round(float(segment.avg_logprob), 3)
-                if getattr(segment, "avg_logprob", None) is not None
-                else None,
-                no_speech_prob=round(float(segment.no_speech_prob), 3)
-                if getattr(segment, "no_speech_prob", None) is not None
-                else None,
+                avg_logprob=round(avg_logprob, 3) if avg_logprob is not None else None,
+                no_speech_prob=round(no_speech, 3) if no_speech is not None else None,
+                compression_ratio=round(compression, 3) if compression is not None else None,
+                flags=tuple(flags),
             )
         )
-    return segments, info
+    return segments, info, warnings
 
 
 def transcribe_clip(
@@ -258,6 +332,7 @@ def transcribe_clip(
     clip_index: int | None,
     source_path: str | Path,
     language: str = DEFAULT_LANGUAGE,
+    vad: bool = True,
 ) -> ClipTranscript:
     """Transcribe one clip; every outcome is returned, never discarded."""
 
@@ -276,6 +351,7 @@ def transcribe_clip(
             end_time=fields.get("end_time"),
             status=status,
             error=error,
+            warnings=tuple(fields.get("warnings", ())),
         )
 
     if not source.is_file():
@@ -293,14 +369,36 @@ def transcribe_clip(
     if samples.size == 0:
         return record("skipped", "No audio samples decoded")
     duration = round(samples.size / SAMPLE_RATE, 3)
+    warnings: list[str] = []
     try:
-        segments, stt_info = transcribe_samples(model, samples, language=language)
+        segments, stt_info, segment_warnings = transcribe_samples(
+            model, samples, language=language, vad=vad
+        )
+        warnings.extend(segment_warnings)
     except Exception as exc:  # noqa: BLE001 - one bad clip must not kill the job
-        return record("failed", f"Transcription failed: {exc}", duration=duration)
+        if not vad:
+            return record(
+                "failed", f"Transcription failed: {exc}",
+                duration=duration, warnings=warnings,
+            )
+        # A VAD problem must not discard otherwise transcribable audio.
+        try:
+            segments, stt_info, segment_warnings = transcribe_samples(
+                model, samples, language=language, vad=False
+            )
+        except Exception as retry_exc:  # noqa: BLE001
+            return record(
+                "failed", f"Transcription failed: {retry_exc}",
+                duration=duration, warnings=warnings,
+            )
+        warnings.append(f"VAD transcription failed; retried without VAD: {exc}")
+        warnings.extend(segment_warnings)
+
     detected = getattr(stt_info, "language", None)
     if not segments:
         return record(
-            "skipped", "No speech detected", duration=duration, language=detected
+            "skipped", "No speech detected",
+            duration=duration, language=detected, warnings=warnings,
         )
     return record(
         "success",
@@ -310,6 +408,7 @@ def transcribe_clip(
         segments=segments,
         start_time=segments[0].start,
         end_time=segments[-1].end,
+        warnings=warnings,
     )
 
 
@@ -320,9 +419,14 @@ def transcribe_plan(
     *,
     model_name: str = DEFAULT_MODEL,
     language: str = DEFAULT_LANGUAGE,
+    vad: bool = True,
     progress: Callable[[ClipTranscript], None] | None = None,
 ) -> TranscriptDocument:
     """Transcribe every clip of an M4 assembly plan (M3 EDL) in order."""
+
+    vad_enabled, vad_reason = False, None
+    if vad:
+        vad_enabled, vad_reason = vad_available()
 
     records: dict[int, ClipTranscript] = {}
     for clip in plan.clips:
@@ -333,6 +437,7 @@ def transcribe_plan(
             clip_index=clip.clip_index,
             source_path=clip.path,
             language=language,
+            vad=vad_enabled,
         )
         records[clip.clip_index] = result
         if progress is not None:
@@ -362,6 +467,11 @@ def transcribe_plan(
             "compute_type": DEFAULT_COMPUTE_TYPE,
             "threads": DEFAULT_THREADS,
             "language": language,
+            "vad": {
+                "requested": vad,
+                "enabled": vad_enabled,
+                "reason": vad_reason,
+            },
         },
         clips=ordered,
     )
