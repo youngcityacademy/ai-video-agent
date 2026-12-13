@@ -9,6 +9,7 @@
 - M5a - Speech engine benchmark: **COMPLETE** (2026-12-13) - faster-whisper selected.
 - M5b - Local transcription and captions: **COMPLETE** (2026-12-13).
 - M5c - Transcription quality and reliability: **COMPLETE** (2026-12-13).
+- M6 - Editor handoff and export packaging: **COMPLETE** (2026-12-13).
 
 ## Completed tasks - M1
 
@@ -98,6 +99,23 @@
       into silence, every adjustment recorded in the caption report.
 - [x] Benchmark M5b vs M5c on identical audio (see below).
 
+## Completed tasks - M6
+
+- [x] `exporter.py`: resolves a completed M5b job (transcript, SRT/VTT,
+      caption report) into all export inputs via the EDL and M4 report.
+- [x] Package builder: organized `output/exports/<job-id>/` with
+      `video/`, `captions/`, `metadata/`, `manifest.json` and
+      `validation_report.json`; atomic temp-dir finalization; no overwrite
+      without `--overwrite`.
+- [x] Validation: readable video, duration vs assembly metadata, SRT/VTT
+      parsing, caption end within the video, JSON validity, required files,
+      manifest path resolution, optional-artifact warnings.
+- [x] CLI `export <job-id>` with `--assembly-report`, `--m5-dir`,
+      `--output-dir`, `--overwrite`, `--ffmpeg/--ffprobe`.
+- [x] Editor compatibility documented honestly (MP4/SRT/VTT/JSON verified;
+      FCPXML investigated but not shipped because no editor is installed to
+      test import).
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -116,7 +134,11 @@ Command: `python -m unittest discover -s tests`
   per-clip VAD retry, region/timestamp preservation, quality flags, repeated
   text, invalid timestamps, very short audio, caption split/wrap/overlap/
   extension, SRT-VTT consistency, adjustments in report).
-- Total: **161 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- M6: 20 tests - all passed (SRT/VTT parsers, complete export, missing
+  video/captions, missing caption report, invalid SRT/VTT/metadata, missing
+  source reference, caption overflow, duration mismatch, duplicate export
+  protection, no package on failure, CLI).
+- Total: **181 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
 - M5c benchmark (same audio, tiny.en, 2 threads):
   - padded speech: M5b 7.94 s -> M5c 3.48 s (same 4 segments, same text);

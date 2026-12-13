@@ -349,6 +349,63 @@ would be needed (slower on this CPU).
 - The real-model integration test is opt-in:
   `$env:VIDEO_AGENT_REAL_MODEL_TEST='1'` (needs the local model, no internet).
 
+## Editor handoff and export packaging (M6)
+
+Package a completed transcription job into one validated editing deliverable:
+
+```powershell
+.venv\Scripts\python.exe -m video_agent.main export <m5b-job-id>
+.venv\Scripts\python.exe -m video_agent.main export <m5b-job-id> --overwrite
+.venv\Scripts\python.exe -m video_agent.main export <m5b-job-id> --assembly-report path\to\assembly_report.json
+```
+
+Options: `--m5-dir` (M5b root, default `output/m5b`), `--output-dir`
+(export root, default `output/exports`), `--overwrite`, `--ffmpeg/--ffprobe`.
+
+### Package layout
+
+```
+output/exports/<job-id>/
+├── video/final_video.mp4
+├── captions/subtitles.srt
+├── captions/subtitles.vtt
+├── metadata/transcript.json
+├── metadata/assembly_report.json
+├── metadata/edl.json
+├── metadata/caption_report.json     (when available)
+├── manifest.json                   (relative paths, sizes, SHA-256 per file)
+└── validation_report.json          (every check and its result)
+```
+
+The package is built in a temporary folder and renamed into place only after
+all checks and manifest-path verification pass. An existing export is never
+replaced unless `--overwrite` is given, and validation failures leave nothing
+behind.
+
+### Validation
+
+Video readable, video duration vs assembly metadata (tolerance 1 s or 2%),
+SRT/VTT structural validity, caption end within the video duration,
+transcript/assembly/EDL/caption-report JSON validity, all required files
+present and every manifest path resolving. A missing optional caption report
+is reported as a warning (pass `--assembly-report` explicitly).
+
+### Supported handoff formats and editor compatibility
+
+- **Verified by this project:** standard MP4 (H.264/AAC), SRT, WebVTT and JSON
+  metadata - the export validation parses all of them.
+- **Not claimed:** I have no FCP, Premiere Pro, DaVinci Resolve or CapCut
+  project import test on this machine. FCPXML could be generated, but without
+  an installed editor its import cannot be verified, so M6 does not ship one.
+  Import the MP4 + SRT/VTT manually, or open the JSON metadata for reference.
+
+### Known limitations
+
+- One export per M5b job ID; use `--overwrite` to refresh it.
+- The export copies the review video (not the original footage) - sources are
+  only read.
+- No burn-in captions yet (data only); no editor project files.
+
 ## Where results go
 
 - Contact sheets: `output\<video name>.jpg` (a numbered name is used

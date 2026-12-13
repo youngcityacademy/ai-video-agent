@@ -10,6 +10,7 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main assemble output\\m3\\<job>\\edl.json --dry-run
     python -m video_agent.main transcribe output\\m3\\<job>\\edl.json
     python -m video_agent.main caption output\\m5b\\transcripts\\<job>.json --assembly-report output\\m4\\<job>\\assembly_report.json
+    python -m video_agent.main export <m5b-job-id>
     python -m video_agent.main doctor
 """
 
@@ -45,6 +46,7 @@ from video_agent.captions import (
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
 from video_agent.cutter import CutError, cut_segment, unique_path
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
+from video_agent.exporter import ExportError, create_export, resolve_export_inputs
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg
 from video_agent.manifest import build_manifest, new_job_id, write_manifest
 from video_agent.media_scanner import MediaProbeError, discover_media, probe_media
@@ -418,6 +420,46 @@ def _caption(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return 2
+
+    m5_root = (
+        Path(args.m5_dir).expanduser() if args.m5_dir else DEFAULT_OUTPUT_DIR / "m5b"
+    )
+    export_root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "exports"
+    )
+    try:
+        inputs = resolve_export_inputs(
+            args.job_id, m5_root=m5_root, assembly_report=args.assembly_report
+        )
+        outcome = create_export(
+            inputs, export_root, overwrite=args.overwrite, tools=tools
+        )
+    except ExportError as exc:
+        print(f"Export error: {exc}", file=sys.stderr)
+        return 2
+
+    for check in outcome.validation.checks:
+        if check.status != "pass":
+            print(f"  {check.status}: {check.name} - {check.detail}", file=sys.stderr)
+    print(
+        f"Export {outcome.job_id}: {outcome.validation.status} "
+        f"({len(outcome.validation.checks)} checks, "
+        f"{len(outcome.validation.warnings)} warning(s))"
+    )
+    print(f"Package:    {outcome.package_dir}")
+    print(f"Manifest:   {outcome.manifest_path}")
+    print(f"Validation: {outcome.validation_path}")
+    return 0
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -590,6 +632,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     caption.add_argument("--output-dir", default=None, help="M5b output root.")
     caption.set_defaults(handler=_caption)
+
+    export = subparsers.add_parser(
+        "export", help="Package a completed M5b job into a validated editor handoff."
+    )
+    export.add_argument("job_id", help="M5b transcript/caption job ID.")
+    export.add_argument(
+        "--assembly-report",
+        default=None,
+        help="Explicit M4 assembly report when the caption report is missing.",
+    )
+    export.add_argument(
+        "--m5-dir", default=None, help="M5b output root (default output/m5b)."
+    )
+    export.add_argument(
+        "--output-dir", default=None, help="Export root (default output/exports)."
+    )
+    export.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing export of this job."
+    )
+    export.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+    export.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+    export.set_defaults(handler=_export)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)
