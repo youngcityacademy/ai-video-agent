@@ -11,6 +11,9 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main transcribe output\\m3\\<job>\\edl.json
     python -m video_agent.main caption output\\m5b\\transcripts\\<job>.json --assembly-report output\\m4\\<job>\\assembly_report.json
     python -m video_agent.main export <m5b-job-id>
+    python -m video_agent.main plan output\\m5b\\transcripts\\<job>.json
+    python -m video_agent.main plan --review output\\m8\\plans\\<job>.plan.json
+    python -m video_agent.main plan --approve D0001 D0002 --plan output\\m8\\plans\\<job>.plan.json
     python -m video_agent.main doctor
 """
 
@@ -46,6 +49,15 @@ from video_agent.captions import (
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
 from video_agent.cutter import CutError, cut_segment, unique_path
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
+from video_agent.edit_plan import (
+    EditPlanError,
+    build_plan,
+    format_plan_summary,
+    format_review,
+    load_plan,
+    set_approvals,
+    write_plan,
+)
 from video_agent.exporter import ExportError, create_export, resolve_export_inputs
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg
 from video_agent.manifest import build_manifest, new_job_id, write_manifest
@@ -460,6 +472,61 @@ def _export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plan(args: argparse.Namespace) -> int:
+    if args.review:
+        if args.transcript or args.approve or args.reject:
+            print("Use --review on its own.", file=sys.stderr)
+            return 2
+        try:
+            document = load_plan(args.review)
+        except EditPlanError as exc:
+            print(f"Plan error: {exc}", file=sys.stderr)
+            return 2
+        print(format_review(document))
+        return 0
+
+    if args.approve or args.reject:
+        if args.approve and args.reject:
+            print("Use either --approve or --reject, not both.", file=sys.stderr)
+            return 2
+        if not args.plan_file:
+            print("--approve/--reject require --plan <plan.json>.", file=sys.stderr)
+            return 2
+        state = "approved" if args.approve else "rejected"
+        identifiers = args.approve or args.reject
+        try:
+            result = set_approvals(args.plan_file, identifiers, state)
+        except EditPlanError as exc:
+            print(f"Plan error: {exc}", file=sys.stderr)
+            return 2
+        print(
+            f"{state}: {', '.join(result['changed'])} in {result['plan']} "
+            f"| counts={result['counts']} validation={result['validation']}"
+        )
+        return 0
+
+    if not args.transcript:
+        print(
+            "Provide a transcript to plan, or use --review/--approve/--reject.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        document = build_plan(args.transcript, gap_threshold=args.gap_threshold)
+    except EditPlanError as exc:
+        print(f"Plan error: {exc}", file=sys.stderr)
+        return 2
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "m8"
+    )
+    target = write_plan(document, root / "plans" / f"{document['job_id']}.plan.json")
+    print(format_plan_summary(document))
+    print(f"Plan written: {target}")
+    return 0
+
+
 def _doctor(_args: argparse.Namespace) -> int:
     print(f"Python: {sys.version.split()[0]} ({sys.executable})")
 
@@ -654,6 +721,27 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
     export.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
     export.set_defaults(handler=_export)
+
+    plan = subparsers.add_parser(
+        "plan", help="Create, review or approve transcript-driven edit plans."
+    )
+    plan.add_argument(
+        "transcript", nargs="?", default=None, help="M5 transcript JSON to plan from."
+    )
+    plan.add_argument("--review", metavar="PLAN", default=None, help="Show a plan's decisions.")
+    plan.add_argument("--approve", nargs="+", metavar="ID", default=None, help="Approve decision IDs.")
+    plan.add_argument("--reject", nargs="+", metavar="ID", default=None, help="Reject decision IDs.")
+    plan.add_argument(
+        "--plan", dest="plan_file", default=None, help="Plan file for --approve/--reject."
+    )
+    plan.add_argument("--output-dir", default=None, help="M8 output root.")
+    plan.add_argument(
+        "--gap-threshold",
+        type=float,
+        default=2.0,
+        help="Seconds between segments that count as a long pause (default 2).",
+    )
+    plan.set_defaults(handler=_plan)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)

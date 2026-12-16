@@ -11,6 +11,7 @@
 - M5c - Transcription quality and reliability: **COMPLETE** (2026-12-13).
 - M6 - Editor handoff and export packaging: **COMPLETE** (2026-12-13).
 - M7 - Real-world editing validation: **COMPLETE with documented substitution** (2026-12-16).
+- M8 - Transcript-driven edit planning: **COMPLETE** (2026-12-16).
 
 ## Completed tasks - M1
 
@@ -117,6 +118,21 @@
       FCPXML investigated but not shipped because no editor is installed to
       test import).
 
+## Completed tasks - M8
+
+- [x] `edit_analysis.py`: M5 transcript loading/normalization with stable
+      segment IDs, problem reporting, deterministic analysis (sentence
+      boundaries, repetition, speech gaps, flags, key phrases) and decision
+      proposals.
+- [x] `edit_plan.py`: versioned `video_agent.edit_plan` EDL schema,
+      validation checks, deterministic serialization, round-trip loading,
+      approval state machine (`pending -> approved/rejected`) and review
+      formatting.
+- [x] CLI `plan` subcommand: create, `--review`, `--approve`, `--reject`
+      with `--plan`, `--output-dir`, `--gap-threshold`.
+- [x] Proposed timeline recomputed from approved decisions only.
+- [x] Full engineering report: `docs/agent/M8_ENGINEERING_REPORT.md`.
+
 ## M7 validation findings
 
 - **Blocker:** `Videos\Dropshipping\Day-1` does not exist and
@@ -165,7 +181,10 @@ Command: `python -m unittest discover -s tests`
   video/captions, missing caption report, invalid SRT/VTT/metadata, missing
   source reference, caption overflow, duration mismatch, duplicate export
   protection, no package on failure, CLI).
-- Total: **181 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- M8: 37 tests - all passed (transcript normalization edge cases, analysis
+  categories, decision determinism, EDL schema/validation, approval
+  transitions, timeline effects, CLI).
+- Total: **218 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
 - M5c benchmark (same audio, tiny.en, 2 threads):
   - padded speech: M5b 7.94 s -> M5c 3.48 s (same 4 segments, same text);
