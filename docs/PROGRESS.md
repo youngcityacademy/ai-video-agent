@@ -10,6 +10,7 @@
 - M5b - Local transcription and captions: **COMPLETE** (2026-12-13).
 - M5c - Transcription quality and reliability: **COMPLETE** (2026-12-13).
 - M6 - Editor handoff and export packaging: **COMPLETE** (2026-12-13).
+- M7 - Real-world editing validation: **COMPLETE with documented substitution** (2026-12-16).
 
 ## Completed tasks - M1
 
@@ -115,6 +116,32 @@
 - [x] Editor compatibility documented honestly (MP4/SRT/VTT/JSON verified;
       FCPXML investigated but not shipped because no editor is installed to
       test import).
+
+## M7 validation findings
+
+- **Blocker:** `Videos\Dropshipping\Day-1` does not exist and
+  `Day-1-Final` is empty (only extracted frames exist in `_work_day1`).
+  Validation therefore used read-only copies of two real product videos
+  from `Downloads` (576x576 H.264/AAC, 34 s and 78 s) - clearly a
+  substitute, not the requested Day-1 footage.
+- **Pipeline:** scan -> batch (3 clips, mixed auto/reencode) -> assemble
+  (24.789 s review, 576x576 H.264/AAC) -> transcribe (3/3 clips, VAD on)
+  -> captions (10 cues, 0 dropped, 3 recorded adjustments) -> export
+  (**18/18 validation checks passed**).
+- **Timing (this laptop, 2 threads):** scan 14.7 s, batch 5.2 s,
+  assemble 9.6 s, transcribe 40.0 s, captions 1.2 s, export 1.9 s.
+  Peak working set: 260.6 MB (transcription); other stages measured
+  33-41 MB for the main process (FFmpeg child peaks are not fully counted).
+- **A/V sync:** review video 24.768 s vs audio 24.727 s (41 ms delta - within
+  one frame; no meaningful desync).
+- **Clip accuracy:** re-encoded clips 8.023 s for 8.0 s requests; one
+  stream-copied clip 8.677 s (keyframe-bound, known limitation).
+- **Transcript quality:** tiny.en produced readable English but with clear
+  errors on fast/musical speech (e.g. "Fxbad there", "Hey Jordan, if you're
+  AIA, just don't build your door"), and those segments were not flagged.
+  Honest limitation: flags are heuristics, not accuracy guarantees.
+- **Source integrity:** SHA-256 of all source videos unchanged.
+- **No code fixes were required** by these findings.
 
 ## Test results
 
