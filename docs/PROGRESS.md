@@ -193,6 +193,18 @@
   validator; stale caption reports can shadow newer ones on export.
 - Details: `docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`.
 
+## Post-M9: robustness hardening (M10)
+
+- [x] M8: potential-boundary decisions between contiguous segments now anchor
+      on the referenced segment instead of a zero-length range, so M8's own
+      validator passes (regression tests in analysis and plan suites).
+- [x] M5: very quiet audio is amplified before VAD/Whisper (capped, clipped,
+      recorded as a transcript warning) - motivated by the 4K footage whose
+      speech was inaudible to VAD at its original level.
+- [x] FFprobe timeout is configurable through `VIDEO_AGENT_FFPROBE_TIMEOUT`
+      (default 120 s). `-nostdin` was tried and reverted: CapCut's FFprobe
+      build rejects it ("Option not found"), which the full suite caught.
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -221,8 +233,10 @@ Command: `python -m unittest discover -s tests`
 - M9: 40 tests - all passed (media inspection, sampling, scenes, black/dark,
   freeze evidence rules, representatives, continuity, report validation,
   serialization, M8 integration, CLI).
-- Post-M9 regression test for relative assembly output paths: +1 test.
-- Total: **259 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- Post-M9 hardening: 9 tests (M8 boundary anchoring, quiet-audio
+  conditioning, FFprobe timeout configuration) plus the relative-path
+  assembly regression test.
+- Total: **268 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
 - M9 real-footage run (34.3 s substitute footage): 5 scenes, 3 dark-questionable
   intervals, 9 representative frames, validation passed, 3.5-4.3 s wall time,

@@ -95,6 +95,30 @@ class PlanBuildTests(unittest.TestCase):
             self.assertNotIn("delete", decision["decision_type"])
             self.assertNotIn("remove", decision["decision_type"])
 
+    def test_contiguous_boundary_decisions_pass_validation(self) -> None:
+        transcript = {
+            "clips": [
+                {
+                    "clip_id": "clip_000", "clip_index": 0,
+                    "source_path": str(self.root / "source.mp4"), "duration": 10.0,
+                    "segments": [
+                        {"id": 0, "start": 0.0, "end": 2.0, "text": "no punctuation here"},
+                        {"id": 1, "start": 2.0, "end": 4.0, "text": "Next one starts uppercase"},
+                    ],
+                }
+            ]
+        }
+        path = self.root / "contiguous.json"
+        path.write_text(json.dumps(transcript), encoding="utf-8")
+        plan = build_plan(path, created_at="2026-01-01T00:00:00+00:00", job_id="fixed")
+        self.assertEqual(plan["validation"]["status"], "passed")
+        boundary = [
+            decision for decision in plan["decisions"]
+            if decision["decision_type"] == "review_boundary"
+        ]
+        self.assertTrue(boundary)
+        self.assertTrue(all(d["end"] > d["start"] for d in boundary))
+
     def test_output_is_deterministic(self) -> None:
         first = build_plan(self.transcript, created_at="2026-01-01T00:00:00+00:00", job_id="fixed")
         second = build_plan(self.transcript, created_at="2026-01-01T00:00:00+00:00", job_id="fixed")

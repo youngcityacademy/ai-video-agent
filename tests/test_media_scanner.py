@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg  # noqa: E402
 from video_agent.manifest import build_manifest, write_manifest  # noqa: E402
+import video_agent.media_scanner as media_scanner  # noqa: E402
 from video_agent.media_scanner import (  # noqa: E402
     MediaProbeError,
     discover_media,
     parse_frame_rate,
     probe_media,
+    probe_timeout,
 )
 
 
@@ -91,6 +97,37 @@ class DiscoveryTests(unittest.TestCase):
     def test_missing_directory_raises(self) -> None:
         with self.assertRaises(FileNotFoundError):
             discover_media("C:/definitely/not/here")
+
+
+class ProbeTimeoutTests(unittest.TestCase):
+    def test_default_and_env_override(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("VIDEO_AGENT_FFPROBE_TIMEOUT", None)
+            self.assertEqual(probe_timeout(), 120.0)
+        with mock.patch.dict(os.environ, {"VIDEO_AGENT_FFPROBE_TIMEOUT": "500"}):
+            self.assertEqual(probe_timeout(), 500.0)
+        with mock.patch.dict(os.environ, {"VIDEO_AGENT_FFPROBE_TIMEOUT": "1"}):
+            self.assertEqual(probe_timeout(), 10.0)
+        with mock.patch.dict(os.environ, {"VIDEO_AGENT_FFPROBE_TIMEOUT": "nonsense"}):
+            self.assertEqual(probe_timeout(), 120.0)
+
+    def test_probe_command_uses_configured_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            media = Path(temporary) / "clip.mp4"
+            media.write_bytes(b"x")
+            payload = {
+                "streams": [{"codec_type": "video", "width": 10, "height": 10,
+                             "codec_name": "h264"}],
+                "format": {"duration": "1.0"},
+            }
+            fake = SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+            with mock.patch.object(media_scanner.subprocess, "run", return_value=fake) as run:
+                with mock.patch.dict(os.environ, {"VIDEO_AGENT_FFPROBE_TIMEOUT": "300"}):
+                    probe_media(Path("ffprobe.exe"), media)
+            command = run.call_args[0][0]
+            # The CapCut FFprobe build rejects -nostdin, so it must not be used.
+            self.assertNotIn("-nostdin", command)
+            self.assertEqual(run.call_args.kwargs["timeout"], 300.0)
 
 
 class ProbeTests(unittest.TestCase):

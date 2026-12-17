@@ -22,6 +22,12 @@ from video_agent.ffmpeg_manager import FFmpegTools
 from video_agent.manifest import new_job_id
 
 SAMPLE_RATE = 16000
+#: Peak below which audio is considered too quiet to transcribe as-is.
+QUIET_PEAK = 0.05
+#: Target peak after amplification.
+TARGET_PEAK = 0.9
+#: Never amplify more than this (it would only raise noise).
+MAX_GAIN = 60.0
 DEFAULT_MODEL = "tiny.en"
 DEFAULT_THREADS = 2
 DEFAULT_COMPUTE_TYPE = "int8"
@@ -193,6 +199,26 @@ def extract_audio(ffmpeg: Path, source: str | Path) -> np.ndarray:
         reason = stderr[-1] if stderr else f"exit code {proc.returncode}"
         raise TranscriptionError(f"FFmpeg could not extract audio: {reason}")
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
+def condition_audio(samples: np.ndarray) -> tuple[np.ndarray, str | None]:
+    """Amplify genuinely quiet audio so VAD and Whisper can hear it.
+
+    Only applies below ``QUIET_PEAK``, caps the gain and clips the result.
+    Returns the (possibly) conditioned samples plus an honest note.
+    """
+
+    if samples.size == 0:
+        return samples, None
+    peak = float(np.abs(samples).max())
+    if peak <= 0.0 or peak >= QUIET_PEAK:
+        return samples, None
+    gain = min(TARGET_PEAK / peak, MAX_GAIN)
+    conditioned = np.clip(samples * gain, -1.0, 1.0)
+    return conditioned, (
+        f"audio was very quiet (peak {peak:.4f}); "
+        f"amplified {gain:.1f}x before transcription"
+    )
 
 
 def _whisper_model_class():
@@ -368,8 +394,11 @@ def transcribe_clip(
         return record("failed", str(exc))
     if samples.size == 0:
         return record("skipped", "No audio samples decoded")
-    duration = round(samples.size / SAMPLE_RATE, 3)
     warnings: list[str] = []
+    samples, conditioning_note = condition_audio(samples)
+    if conditioning_note:
+        warnings.append(conditioning_note)
+    duration = round(samples.size / SAMPLE_RATE, 3)
     try:
         segments, stt_info, segment_warnings = transcribe_samples(
             model, samples, language=language, vad=vad

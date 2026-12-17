@@ -22,6 +22,7 @@ from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg  # n
 from video_agent.transcription import (  # noqa: E402
     SAMPLE_RATE,
     TranscriptionError,
+    condition_audio,
     create_model,
     default_model_dir,
     extract_audio,
@@ -80,6 +81,53 @@ class FakeModel:
         if self._error:
             raise self._error
         return iter(self._segments), SimpleNamespace(language="en")
+
+
+class ConditionAudioTests(unittest.TestCase):
+    def test_quiet_audio_is_amplified(self) -> None:
+        quiet = np.full(1000, 0.01, dtype=np.float32)
+        conditioned, note = condition_audio(quiet)
+        self.assertIn("amplified", note or "")
+        self.assertGreater(
+            float(np.abs(conditioned).max()), float(np.abs(quiet).max())
+        )
+
+    def test_normal_audio_is_unchanged(self) -> None:
+        normal = np.linspace(-0.5, 0.5, 100).astype(np.float32)
+        conditioned, note = condition_audio(normal)
+        self.assertIsNone(note)
+        np.testing.assert_array_equal(conditioned, normal)
+
+    def test_gain_is_capped_and_output_clipped(self) -> None:
+        tiny = np.full(100, 0.0001, dtype=np.float32)
+        conditioned, note = condition_audio(tiny)
+        self.assertIn("60.0x", note or "")
+        self.assertLessEqual(float(np.abs(conditioned).max()), 1.0)
+
+    def test_empty_audio_is_untouched(self) -> None:
+        conditioned, note = condition_audio(np.array([], dtype=np.float32))
+        self.assertEqual(conditioned.size, 0)
+        self.assertIsNone(note)
+
+    def test_clip_records_amplification_warning(self) -> None:
+        with mock.patch.object(
+            transcription_module, "extract_audio",
+            return_value=np.full(16000, 0.01, dtype=np.float32),
+        ), mock.patch.object(
+            transcription_module, "first_audio_codec", return_value="aac"
+        ):
+            record = transcribe_clip(
+                FakeModel(), self._tools_for_clip(), clip_id="c", clip_index=0,
+                source_path=Path(__file__),
+            )
+        self.assertTrue(any("amplified" in warning for warning in record.warnings))
+
+    @staticmethod
+    def _tools_for_clip():
+        try:
+            return discover_ffmpeg()
+        except FFmpegNotFoundError as exc:
+            raise unittest.SkipTest(f"FFmpeg not available: {exc}") from None
 
 
 class TranscriptionTests(unittest.TestCase):

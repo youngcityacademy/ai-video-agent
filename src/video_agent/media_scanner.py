@@ -18,6 +18,21 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (
     ".m4v",
 )
 
+#: FFprobe may be slow on a heavily loaded machine; the timeout is tunable.
+FFPROBE_TIMEOUT_ENV = "VIDEO_AGENT_FFPROBE_TIMEOUT"
+DEFAULT_FFPROBE_TIMEOUT = 120.0
+
+
+def probe_timeout() -> float:
+    """Seconds FFprobe may take (env override, clamped to at least 10 s)."""
+
+    raw = os.environ.get(FFPROBE_TIMEOUT_ENV)
+    try:
+        value = float(raw) if raw else DEFAULT_FFPROBE_TIMEOUT
+    except ValueError:
+        value = DEFAULT_FFPROBE_TIMEOUT
+    return max(10.0, value)
+
 
 class MediaProbeError(RuntimeError):
     """Raised when FFprobe cannot read one media file."""
@@ -122,6 +137,7 @@ def probe_media(ffprobe: Path, media_path: str | os.PathLike[str]) -> MediaInfo:
     if not os.access(path, os.R_OK):
         raise MediaProbeError(f"File is not readable: {path}")
 
+    # Note: the CapCut FFprobe build rejects -nostdin, so it is not used.
     command = [
         str(ffprobe),
         "-v",
@@ -137,7 +153,7 @@ def probe_media(ffprobe: Path, media_path: str | os.PathLike[str]) -> MediaInfo:
             command,
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=probe_timeout(),
             check=False,
             creationflags=_subprocess_flags(),
         )

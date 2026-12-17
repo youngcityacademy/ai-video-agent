@@ -242,6 +242,22 @@ class DecisionGenerationTests(unittest.TestCase):
         self.assertAlmostEqual(trims[0].start, 2.5, places=3)  # 2.0 + 0.5 kept
         self.assertAlmostEqual(trims[0].end, 5.0, places=3)
 
+    def test_contiguous_segments_produce_non_empty_boundary_decisions(self) -> None:
+        clip = _clip(segments=[
+            _segment(0, 0.0, 2.0, "first part without punctuation"),
+            _segment(1, 2.0, 4.0, "Second part starts uppercase"),
+        ])
+        with tempfile.TemporaryDirectory(prefix="video_agent_test_") as temporary:
+            path = Path(temporary) / "t.json"
+            path.write_text(json.dumps({"clips": [clip]}), encoding="utf-8")
+            document = load_transcript(path)
+        findings, _ = analyze_transcript(document)
+        self.assertTrue(any(f.category == "potential_sentence_boundary" for f in findings))
+        decisions = generate_decisions(document, findings)
+        boundaries = [d for d in decisions if d.decision_type == "review_boundary"]
+        self.assertTrue(boundaries)
+        self.assertTrue(all(d.end > d.start for d in boundaries))
+
     def test_decision_order_is_deterministic(self) -> None:
         document = self._document()
         findings, _ = analyze_transcript(document)

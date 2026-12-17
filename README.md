@@ -340,6 +340,13 @@ would be needed (slower on this CPU).
 
 - Audio is decoded by FFmpeg into NumPy samples; the PyAV audio loader is not
   used (faster-whisper 1.2.1 is incompatible with av 19.1.0 there).
+- Very quiet audio (peak below 0.05) is amplified automatically before
+  transcription (gain capped at 60x, clipped to [-1, 1]) and the transcript
+  records a warning. This is what let the quiet 4K phone footage be judged
+  instead of silently skipped.
+- `VIDEO_AGENT_FFPROBE_TIMEOUT` (seconds, default 120) raises the FFprobe
+  timeout on a heavily loaded machine. CapCut's FFprobe build does not accept
+  `-nostdin`, so it is not used.
 - No voice-activity detection: music or silence may produce hallucinated text.
 - Captions depend on the M4 report used. If you re-assemble the video,
   regenerate captions with the new report.

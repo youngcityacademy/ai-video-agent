@@ -534,6 +534,13 @@ def generate_decisions(
         start, end = finding.start, finding.end
         if finding.category == "speech_gap":
             start, end = round(start + PAUSE_KEEP_SECONDS, 3), round(end, 3)
+        elif decision_type == "review_boundary" and finding.segment_ids:
+            # A potential boundary between contiguous segments has no gap;
+            # anchor the decision on the segment it refers to instead of
+            # emitting an empty range that fails validation.
+            anchor = by_id.get(finding.segment_ids[0])
+            if anchor is not None:
+                start, end = anchor.start, anchor.end
         proposals.append(
             PlannedDecision(
                 decision_type=decision_type,
