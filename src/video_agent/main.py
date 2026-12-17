@@ -14,6 +14,9 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main plan output\\m5b\\transcripts\\<job>.json
     python -m video_agent.main plan --review output\\m8\\plans\\<job>.plan.json
     python -m video_agent.main plan --approve D0001 D0002 --plan output\\m8\\plans\\<job>.plan.json
+    python -m video_agent.main visual "C:\\Videos\\clip.mp4" --interval 1.0
+    python -m video_agent.main visual --review output\\m9\\<job>\\visual_report.json
+    python -m video_agent.main analyze "C:\\Videos\\clip.mp4" --transcript transcript.json
     python -m video_agent.main doctor
 """
 
@@ -48,12 +51,13 @@ from video_agent.captions import (
 )
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
 from video_agent.cutter import CutError, cut_segment, unique_path
+from video_agent.edit_analysis import EditAnalysisError, load_transcript as load_edit_transcript
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
 from video_agent.edit_plan import (
     EditPlanError,
     build_plan,
     format_plan_summary,
-    format_review,
+    format_review as format_plan_review,
     load_plan,
     set_approvals,
     write_plan,
@@ -74,6 +78,19 @@ from video_agent.transcription import (
     TranscriptionError,
     create_model,
     transcribe_plan,
+)
+from video_agent.visual_analysis import VisualAnalysisError, analyze_video
+from video_agent.visual_integration import (
+    VisualIntegrationError,
+    build_combined_report,
+    write_combined_report,
+)
+from video_agent.visual_report import (
+    VisualReportError,
+    build_report,
+    format_review,
+    load_report,
+    write_report,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -482,7 +499,7 @@ def _plan(args: argparse.Namespace) -> int:
         except EditPlanError as exc:
             print(f"Plan error: {exc}", file=sys.stderr)
             return 2
-        print(format_review(document))
+        print(format_plan_review(document))
         return 0
 
     if args.approve or args.reject:
@@ -524,6 +541,120 @@ def _plan(args: argparse.Namespace) -> int:
     target = write_plan(document, root / "plans" / f"{document['job_id']}.plan.json")
     print(format_plan_summary(document))
     print(f"Plan written: {target}")
+    return 0
+
+
+def _visual_options(args: argparse.Namespace) -> dict:
+    return {
+        "interval": args.interval,
+        "max_frames": args.max_frames,
+        "thumb_width": args.resolution,
+        "scene_threshold": args.scene_threshold,
+        "min_scene": args.min_scene,
+        "black_threshold": args.black_threshold,
+        "freeze_min": args.freeze_min_duration,
+        "max_representatives": args.max_representatives,
+    }
+
+
+def _prepare_visual_job(args: argparse.Namespace):
+    """Run the visual analysis into a fresh job directory (shared by CLI modes)."""
+
+    try:
+        tools = discover_ffmpeg(ffmpeg_path=args.ffmpeg, ffprobe_path=args.ffprobe)
+    except FFmpegNotFoundError as exc:
+        print(f"FFmpeg discovery failed: {exc}", file=sys.stderr)
+        return None
+    root = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else DEFAULT_OUTPUT_DIR / "m9"
+    )
+    job_id = new_job_id()
+    job_dir = unique_path(root / job_id)
+    job_dir.mkdir(parents=True)
+    try:
+        analysis = analyze_video(tools, args.video, job_dir, **_visual_options(args))
+    except VisualAnalysisError as exc:
+        print(f"Visual analysis failed: {exc}", file=sys.stderr)
+        return None
+    document = build_report(job_id, analysis)
+    report_path = write_report(document, job_dir / "visual_report.json")
+    return tools, document, report_path, job_dir
+
+
+def _print_visual_summary(document: dict, report_path: Path) -> None:
+    media = document["media"]
+    print(
+        f"Visual analysis {document['job_id']}: {media['width']}x{media['height']} "
+        f"{media['duration_seconds']}s {media['video_codec']}"
+    )
+    print(
+        f"  samples={document['sampling']['sampled']} "
+        f"scenes={len(document['scenes'])} "
+        f"black={len(document['black_frames'])} "
+        f"freezes={len(document['freeze_candidates'])} "
+        f"representatives={len(document['representative_frames'])} "
+        f"continuity={len(document['continuity'])}"
+    )
+    print(
+        "  processing: "
+        + ", ".join(f"{key}={value}s" for key, value in document["processing"].items())
+    )
+    for warning in document.get("warnings") or []:
+        print(f"  warning: {warning}", file=sys.stderr)
+    print(f"  report: {report_path}")
+
+
+def _visual(args: argparse.Namespace) -> int:
+    if args.review:
+        if args.video:
+            print("Use --review on its own.", file=sys.stderr)
+            return 2
+        try:
+            document = load_report(args.review)
+        except VisualReportError as exc:
+            print(f"Visual report error: {exc}", file=sys.stderr)
+            return 2
+        print(format_review(document))
+        return 0
+    if not args.video:
+        print("Give me a video to analyse, or --review a report.", file=sys.stderr)
+        return 2
+    prepared = _prepare_visual_job(args)
+    if prepared is None:
+        return 2
+    _tools, document, report_path, _job_dir = prepared
+    _print_visual_summary(document, report_path)
+    return 0
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    prepared = _prepare_visual_job(args)
+    if prepared is None:
+        return 2
+    _tools, document, report_path, job_dir = prepared
+    _print_visual_summary(document, report_path)
+    try:
+        transcript = load_edit_transcript(args.transcript)
+    except EditAnalysisError as exc:
+        print(f"Transcript error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        combined = build_combined_report(
+            document,
+            transcript,
+            visual_report_path=report_path,
+            assembly_report=args.assembly_report,
+        )
+    except VisualIntegrationError as exc:
+        print(f"Integration error: {exc}", file=sys.stderr)
+        return 2
+    combined_path = write_combined_report(combined, job_dir / "combined_report.json")
+    print(f"Combined analysis: {combined['summary']}")
+    for warning in combined["alignment"]["warnings"]:
+        print(f"  warning: {warning}", file=sys.stderr)
+    print(f"  combined report: {combined_path}")
     return 0
 
 
@@ -742,6 +873,61 @@ def build_parser() -> argparse.ArgumentParser:
         help="Seconds between segments that count as a long pause (default 2).",
     )
     plan.set_defaults(handler=_plan)
+
+    def add_visual_options(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--interval", type=float, default=1.0, help="Seconds between sampled frames."
+        )
+        command.add_argument(
+            "--max-frames", type=int, default=120, help="Maximum sampled frames."
+        )
+        command.add_argument(
+            "--resolution", type=int, default=320, help="Sampled frame width in pixels."
+        )
+        command.add_argument(
+            "--scene-threshold", type=float, default=0.35, help="Scene change threshold (0-1)."
+        )
+        command.add_argument(
+            "--min-scene", type=float, default=1.0, help="Minimum scene duration in seconds."
+        )
+        command.add_argument(
+            "--black-threshold", type=float, default=24.0, help="Mean luma counted as near-black."
+        )
+        command.add_argument(
+            "--freeze-min-duration", type=float, default=2.0,
+            help="Seconds of identical frames before a freeze candidate.",
+        )
+        command.add_argument(
+            "--max-representatives", type=int, default=2,
+            help="Representative frames per scene (max 4).",
+        )
+        command.add_argument("--output-dir", default=None, help="M9 output root.")
+        command.add_argument("--ffmpeg", default=None, help="Explicit ffmpeg.exe path.")
+        command.add_argument("--ffprobe", default=None, help="Explicit ffprobe.exe path.")
+
+    visual = subparsers.add_parser(
+        "visual", help="Analyze a video's visual structure (scenes, black frames, freezes)."
+    )
+    visual.add_argument("video", nargs="?", default=None, help="Video file to analyse.")
+    visual.add_argument(
+        "--review", metavar="REPORT", default=None, help="Review an existing report."
+    )
+    add_visual_options(visual)
+    visual.set_defaults(handler=_visual)
+
+    analyze = subparsers.add_parser(
+        "analyze", help="Combine visual analysis with a transcript (M8 boundary)."
+    )
+    analyze.add_argument("video", help="Video file to analyse.")
+    analyze.add_argument(
+        "--transcript", required=True, help="M5 transcript JSON to align with the video."
+    )
+    analyze.add_argument(
+        "--assembly-report", default=None,
+        help="M4 assembly report for exact transcript alignment.",
+    )
+    add_visual_options(analyze)
+    analyze.set_defaults(handler=_analyze)
 
     doctor = subparsers.add_parser("doctor", help="Report environment readiness.")
     doctor.set_defaults(handler=_doctor)

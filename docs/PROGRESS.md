@@ -12,6 +12,7 @@
 - M6 - Editor handoff and export packaging: **COMPLETE** (2026-12-13).
 - M7 - Real-world editing validation: **COMPLETE with documented substitution** (2026-12-16).
 - M8 - Transcript-driven edit planning: **COMPLETE** (2026-12-16).
+- M9 - Visual scene understanding: **COMPLETE** (2026-12-17).
 
 ## Completed tasks - M1
 
@@ -159,6 +160,20 @@
 - **Source integrity:** SHA-256 of all source videos unchanged.
 - **No code fixes were required** by these findings.
 
+## Completed tasks - M9
+
+- [x] `visual_analysis.py`: video inspection (VFR, rotation, audio), bounded
+      frame sampling, scene detection, black/dark intervals, freeze
+      candidates, representative frames, continuity findings.
+- [x] `visual_report.py`: versioned `video_agent.visual_analysis` v1 report
+      with validation, deterministic serialization, round-trip loading,
+      no-overwrite writes and CLI review.
+- [x] `visual_integration.py`: combined `video_agent.combined_analysis` v1
+      report aligning transcript segments with visual scenes (M8 plans are
+      never modified).
+- [x] CLI `visual` and `analyze` commands with configurable parameters.
+- [x] Real-footage validation on substitute footage (Day-1 still missing).
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -184,8 +199,14 @@ Command: `python -m unittest discover -s tests`
 - M8: 37 tests - all passed (transcript normalization edge cases, analysis
   categories, decision determinism, EDL schema/validation, approval
   transitions, timeline effects, CLI).
-- Total: **218 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- M9: 40 tests - all passed (media inspection, sampling, scenes, black/dark,
+  freeze evidence rules, representatives, continuity, report validation,
+  serialization, M8 integration, CLI).
+- Total: **258 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
+- M9 real-footage run (34.3 s substitute footage): 5 scenes, 3 dark-questionable
+  intervals, 9 representative frames, validation passed, 3.5-4.3 s wall time,
+  38.6 MB peak, source hash unchanged, two runs identical.
 - M5c benchmark (same audio, tiny.en, 2 threads):
   - padded speech: M5b 7.94 s -> M5c 3.48 s (same 4 segments, same text);
   - silence: M5b hallucinated "You" -> M5c skipped (0.26 s);
