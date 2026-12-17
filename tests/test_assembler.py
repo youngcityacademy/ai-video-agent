@@ -138,6 +138,17 @@ class AssemblerTests(unittest.TestCase):
         self.assertTrue(first.final_path.is_file())
         self.assertTrue(second.final_path.is_file())
 
+    def test_relative_output_directory_works(self) -> None:
+        import os
+
+        old_cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, old_cwd)
+        prep = build_prep(load_edl(self._edl()), self.tools)
+        outcome = assemble(prep, self.tools, Path("out_relative") / "nested")
+        self.assertTrue(outcome.final_path.is_file())
+        self.assertTrue(outcome.final_path.is_absolute())
+
     def test_strict_mode_rejects_failed_entries(self) -> None:
         from video_agent.assembly import AssemblyError
 

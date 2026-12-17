@@ -167,7 +167,9 @@ def assemble(
 
     plan = prep.plan
     job_id = new_job_id()
-    root = Path(output_root)
+    # Absolute paths only: the concat demuxer resolves list entries relative
+    # to the concat file, so a relative output root would break it.
+    root = Path(output_root).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     job_dir = unique_path(root / job_id)
     job_dir.mkdir(parents=True)
