@@ -174,6 +174,25 @@
 - [x] CLI `visual` and `analyze` commands with configurable parameters.
 - [x] Real-footage validation on substitute footage (Day-1 still missing).
 
+## Post-M9: CapCut 2011 real-world test
+
+- Validated the M1-M9 pipeline against the user's real CapCut project
+  (`com.lveditor.draft\2011`, 18 min timeline, 4.6 h of editing).
+- Project and media untouched (SHA-256 verified); no missing media; the
+  historical IMG_2187 orphan was not found.
+- 720p timeline fully scanned, analyzed (M9: 20 scenes), transcribed,
+  planned (M8: 96 pending decisions) and combined M8/M9.
+- 4K HEVC source (17.5 min): no detectable speech even after loudness
+  normalization (VAD probe confirms) - correctly skipped.
+- Short review chain: 120 s review assembled, 32 caption cues, export
+  18/18 checks.
+- **Fixed:** M4 assembly failed for relative `--output-dir` paths (concat list
+  resolved against the wrong folder). The assembler now resolves the output
+  root to an absolute path; regression test added.
+- Documented (not fixed): M8 zero-length boundary decisions fail M8's own
+  validator; stale caption reports can shadow newer ones on export.
+- Details: `docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`.
+
 ## Test results
 
 Command: `python -m unittest discover -s tests`
@@ -202,7 +221,8 @@ Command: `python -m unittest discover -s tests`
 - M9: 40 tests - all passed (media inspection, sampling, scenes, black/dark,
   freeze evidence rules, representatives, continuity, report validation,
   serialization, M8 integration, CLI).
-- Total: **258 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
+- Post-M9 regression test for relative assembly output paths: +1 test.
+- Total: **259 tests, 0 failures, 0 errors, 1 skipped (opt-in)** on this machine
   (integration tests ran against CapCut FFmpeg 1.0.0-401a53202a).
 - M9 real-footage run (34.3 s substitute footage): 5 scenes, 3 dark-questionable
   intervals, 9 representative frames, validation passed, 3.5-4.3 s wall time,
