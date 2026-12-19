@@ -75,6 +75,12 @@ export    exporter (validated package)
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module responsibilities,
 data formats and design principles.
 
+Project documents: [Architecture](docs/ARCHITECTURE.md) ·
+[Security & assurance](docs/SECURITY.md) · [Dependency assurance](docs/DEPENDENCY_ASSURANCE.md) ·
+[Test strategy](docs/TEST_STRATEGY.md) · [Reliability](docs/RELIABILITY.md) ·
+[Release assurance](docs/RELEASE_ASSURANCE.md) · [V1.1 assurance report](docs/V1.1_ASSURANCE_REPORT.md) ·
+[Progress](docs/PROGRESS.md)
+
 ## Requirements
 
 - Windows 10/11 (developed on Windows 10 Pro 22H2, 64-bit)
