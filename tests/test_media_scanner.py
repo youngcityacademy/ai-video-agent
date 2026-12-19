@@ -14,9 +14,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import video_agent.media_scanner as media_scanner  # noqa: E402
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg  # noqa: E402
 from video_agent.manifest import build_manifest, write_manifest  # noqa: E402
-import video_agent.media_scanner as media_scanner  # noqa: E402
 from video_agent.media_scanner import (  # noqa: E402
     MediaProbeError,
     discover_media,

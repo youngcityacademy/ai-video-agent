@@ -8,16 +8,17 @@ timeline.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from typing import TypedDict
 
 from video_agent.cutter import unique_path
 from video_agent.edit_analysis import (
     EditAnalysisError,
-    Finding,
     TranscriptDocument,
     analyze_transcript,
     generate_decisions,
@@ -34,6 +35,30 @@ PAUSE_KEEP_SECONDS = 0.5
 
 class EditPlanError(ValueError):
     """Raised when an edit plan is malformed or an approval is invalid."""
+
+
+class RangeEntry(TypedDict):
+    """One kept range on the proposed timeline."""
+
+    start: float
+    end: float
+
+
+class ClipTimeline(TypedDict):
+    """The kept ranges of one source clip."""
+
+    clip_index: int
+    ranges: list[RangeEntry]
+
+
+class ApprovalResult(TypedDict):
+    """Outcome of one approval or rejection update."""
+
+    plan: str
+    changed: list[str]
+    state: str
+    counts: dict[str, int]
+    validation: str
 
 
 def _now() -> str:
@@ -76,10 +101,10 @@ def _subtract(
 
 def proposed_ranges(
     sources: list[dict], decisions: list[dict]
-) -> list[dict[str, object]]:
+) -> list[ClipTimeline]:
     """Timeline remaining after only *approved* timeline-changing decisions."""
 
-    timeline: list[dict[str, object]] = []
+    timeline: list[ClipTimeline] = []
     for source in sources:
         clip_index = int(source["clip_index"])
         duration = float(source["duration"]) if source.get("duration") else 0.0
@@ -172,7 +197,10 @@ def validate_plan(
             bad_segments.append(str(decision_id))
         if not decision.get("reason") or not decision.get("evidence"):
             bad_evidence.append(str(decision_id))
-        if decision.get("changes_timeline") and decision.get("decision_type") != "trim_pause_candidate":
+        if (
+            decision.get("changes_timeline")
+            and decision.get("decision_type") != "trim_pause_candidate"
+        ):
             bad_timeline_effects.append(str(decision_id))
 
     check("decision time ranges", not bad_ranges, "; ".join(bad_ranges) or "all valid")
@@ -326,7 +354,7 @@ def load_plan(path: str | Path) -> dict:
 
 def set_approvals(
     path: str | Path, decision_ids: list[str], state: str
-) -> dict[str, object]:
+) -> ApprovalResult:
     """Approve or reject pending decisions, updating the plan atomically."""
 
     if state not in ("approved", "rejected"):
@@ -355,21 +383,20 @@ def set_approvals(
     checks = validate_plan(document)
     document["validation"] = {"status": _validation_status(checks), "checks": checks}
 
-    handle = tempfile.NamedTemporaryFile(
-        "w", suffix=".json", prefix=".plan-", dir=plan_path.parent,
-        delete=False, encoding="utf-8",
-    )
+    temporary_name: str | None = None
     try:
-        json.dump(document, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        handle.close()
-        os.replace(handle.name, plan_path)
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", prefix=".plan-", dir=plan_path.parent,
+            delete=False, encoding="utf-8",
+        ) as handle:
+            temporary_name = handle.name
+            json.dump(document, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary_name, plan_path)
     except BaseException:
-        handle.close()
-        try:
-            os.unlink(handle.name)
-        except OSError:
-            pass
+        if temporary_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary_name)
         raise
     counts = {
         state: sum(1 for decision in document["decisions"] if decision["approval"] == state)

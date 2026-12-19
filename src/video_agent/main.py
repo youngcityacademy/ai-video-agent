@@ -5,11 +5,12 @@ Usage examples (run from the project root with ``set PYTHONPATH=src``):
     python -m video_agent.main scan "C:\\Videos"
     python -m video_agent.main scan "C:\\Videos" --recursive
     python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25
-    python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --select 0 1:00 1:30 --dry-run
+    python -m video_agent.main cut manifests\\<job>.json --select 0 0:10 0:25 --dry-run
     python -m video_agent.main batch jobs\\batch.json --dry-run
     python -m video_agent.main assemble output\\m3\\<job>\\edl.json --dry-run
     python -m video_agent.main transcribe output\\m3\\<job>\\edl.json
-    python -m video_agent.main caption output\\m5b\\transcripts\\<job>.json --assembly-report output\\m4\\<job>\\assembly_report.json
+    python -m video_agent.main caption output\\m5b\\transcripts\\<job>.json `
+        --assembly-report output\\m4\\<job>\\assembly_report.json
     python -m video_agent.main export <m5b-job-id>
     python -m video_agent.main plan output\\m5b\\transcripts\\<job>.json
     python -m video_agent.main plan --review output\\m8\\plans\\<job>.plan.json
@@ -29,13 +30,13 @@ from pathlib import Path
 if __package__ in (None, ""):  # allow ``python src/video_agent/main.py``
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from video_agent.assembly import AssemblyError, format_plan, load_edl
 from video_agent.assembler import (
     AssemblyFailed,
     assemble,
     build_prep,
     format_prep,
 )
+from video_agent.assembly import AssemblyError, format_plan, load_edl
 from video_agent.batch import BatchJobError, format_batch_plan, load_batch_job
 from video_agent.batch_runner import run_batch
 from video_agent.captions import (
@@ -51,17 +52,18 @@ from video_agent.captions import (
 )
 from video_agent.contact_sheets import ContactSheetError, generate_contact_sheet
 from video_agent.cutter import CutError, cut_segment, unique_path
-from video_agent.edit_analysis import EditAnalysisError, load_transcript as load_edit_transcript
+from video_agent.edit_analysis import EditAnalysisError
+from video_agent.edit_analysis import load_transcript as load_edit_transcript
 from video_agent.edit_list import build_clip_edit_list, build_m2_manifest, write_json
 from video_agent.edit_plan import (
     EditPlanError,
     build_plan,
     format_plan_summary,
-    format_review as format_plan_review,
     load_plan,
     set_approvals,
     write_plan,
 )
+from video_agent.edit_plan import format_review as format_plan_review
 from video_agent.exporter import ExportError, create_export, resolve_export_inputs
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg
 from video_agent.manifest import build_manifest, new_job_id, write_manifest
@@ -652,7 +654,9 @@ def _analyze(args: argparse.Namespace) -> int:
         return 2
     combined_path = write_combined_report(combined, job_dir / "combined_report.json")
     print(f"Combined analysis: {combined['summary']}")
-    for warning in combined["alignment"]["warnings"]:
+    alignment = combined.get("alignment")
+    warnings = alignment.get("warnings") if isinstance(alignment, dict) else None
+    for warning in warnings or []:
         print(f"  warning: {warning}", file=sys.stderr)
     print(f"  combined report: {combined_path}")
     return 0
@@ -859,9 +863,15 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument(
         "transcript", nargs="?", default=None, help="M5 transcript JSON to plan from."
     )
-    plan.add_argument("--review", metavar="PLAN", default=None, help="Show a plan's decisions.")
-    plan.add_argument("--approve", nargs="+", metavar="ID", default=None, help="Approve decision IDs.")
-    plan.add_argument("--reject", nargs="+", metavar="ID", default=None, help="Reject decision IDs.")
+    plan.add_argument(
+        "--review", metavar="PLAN", default=None, help="Show a plan's decisions."
+    )
+    plan.add_argument(
+        "--approve", nargs="+", metavar="ID", default=None, help="Approve decision IDs."
+    )
+    plan.add_argument(
+        "--reject", nargs="+", metavar="ID", default=None, help="Reject decision IDs."
+    )
     plan.add_argument(
         "--plan", dest="plan_file", default=None, help="Plan file for --approve/--reject."
     )

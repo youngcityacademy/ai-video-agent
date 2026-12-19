@@ -160,12 +160,12 @@ def generate_contact_sheet(
         draw = ImageDraw.Draw(sheet)
         font = ImageFont.load_default()
 
-        for index, (timestamp, image) in enumerate(frames):
-            image.thumbnail((MAX_THUMB_WIDTH, CELL_HEIGHT))
+        for index, (timestamp, thumbnail) in enumerate(frames):
+            thumbnail.thumbnail((MAX_THUMB_WIDTH, CELL_HEIGHT))
             column, row = index % columns, index // columns
-            x = column * MAX_THUMB_WIDTH + (MAX_THUMB_WIDTH - image.width) // 2
-            y = row * cell_height + (CELL_HEIGHT - image.height) // 2
-            sheet.paste(image, (x, y))
+            x = column * MAX_THUMB_WIDTH + (MAX_THUMB_WIDTH - thumbnail.width) // 2
+            y = row * cell_height + (CELL_HEIGHT - thumbnail.height) // 2
+            sheet.paste(thumbnail, (x, y))
             draw.text(
                 (column * MAX_THUMB_WIDTH + 4, row * cell_height + CELL_HEIGHT + 3),
                 format_timestamp(timestamp),

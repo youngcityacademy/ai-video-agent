@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from video_agent.captions import CaptionError, load_assembly_timings
 from video_agent.edit_analysis import TranscriptDocument
@@ -43,7 +44,7 @@ def _finding(
     segment_ids: list[str] | None = None,
     scene_indices: list[int] | None = None,
     confidence: str = "medium",
-) -> dict[str, object]:
+) -> dict[str, Any]:
     return {
         "category": category,
         "segment_ids": segment_ids or [],
@@ -61,7 +62,7 @@ def align_segments(
     *,
     assembly_report: str | Path | None = None,
     video_duration: float | None = None,
-) -> tuple[list[dict[str, object]], dict[str, object]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Place clip-relative transcript segments on the final video timeline."""
 
     warnings: list[str] = []
@@ -84,18 +85,18 @@ def align_segments(
             "in EDL order, so alignment may be off by the keyframe overshoot."
         )
 
-    segments: list[dict[str, object]] = []
+    segments: list[dict[str, Any]] = []
     for clip in transcript.clips:
-        offset = offsets.get(clip.clip_index)
-        if offset is None:
+        clip_offset = offsets.get(clip.clip_index)
+        if clip_offset is None:
             warnings.append(
                 f"Clip {clip.clip_index} is not in the assembly report; "
                 "its segments were not aligned."
             )
             continue
         for segment in clip.segments:
-            start = round(offset + segment.start, 3)
-            end = round(offset + segment.end, 3)
+            start = round(clip_offset + segment.start, 3)
+            end = round(clip_offset + segment.end, 3)
             if video_duration is not None:
                 end = min(end, round(video_duration, 3))
             if end <= start:
@@ -139,7 +140,7 @@ def build_combined_report(
     assembly_report: str | Path | None = None,
     job_id: str | None = None,
     created_at: str | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Combine visual structure and transcript evidence into one report."""
 
     duration = float(visual["media"]["duration_seconds"])
@@ -172,7 +173,7 @@ def build_combined_report(
                 }
             )
 
-    findings: list[dict[str, object]] = []
+    findings: list[dict[str, Any]] = []
     boundaries = [scene for scene in scenes[1:]]
 
     for segment in segments:
@@ -186,10 +187,14 @@ def build_combined_report(
                         segment_ids=[segment["segment_id"]],
                         scene_indices=[scene["scene_index"]],
                         evidence=[
-                            f"segment {segment['segment_id']} spans {segment['start']}-{segment['end']}s",
+                            f"segment {segment['segment_id']} spans "
+                            f"{segment['start']}-{segment['end']}s",
                             f"scene boundary at {scene['start']}s",
                         ],
-                        explanation="Speech continues across a visual cut; captions and visuals may drift apart.",
+                        explanation=(
+                            "Speech continues across a visual cut; captions and "
+                            "visuals may drift apart."
+                        ),
                         confidence="medium",
                     )
                 )
@@ -215,11 +220,15 @@ def build_combined_report(
                     evidence=[
                         f"boundary at {scene['start']}s",
                         *[
-                            f"{segment['segment_id']} ends/starts at {segment['end']}/{segment['start']}s"
+                            f"{segment['segment_id']} ends/starts at "
+                            f"{segment['end']}/{segment['start']}s"
                             for segment in near
                         ],
                     ],
-                    explanation="A visual cut happens close to a transcript boundary - a good split candidate.",
+                    explanation=(
+                        "A visual cut happens close to a transcript boundary - "
+                        "a good split candidate."
+                    ),
                     confidence="medium",
                 )
             )
@@ -265,9 +274,13 @@ def build_combined_report(
                         scene_indices=[scene["scene_index"]],
                         evidence=[
                             f"scene mean frame difference {variation}",
-                            f"speech {segment['start']}-{segment['end']}s inside scene {scene['scene_index']}",
+                            f"speech {segment['start']}-{segment['end']}s inside "
+                            f"scene {scene['scene_index']}",
                         ],
-                        explanation="Long speech inside a visually static scene - possibly a talking-head or a frozen shot.",
+                        explanation=(
+                            "Long speech inside a visually static scene - "
+                            "possibly a talking-head or a frozen shot."
+                        ),
                         confidence="low",
                     )
                 )
@@ -283,7 +296,8 @@ def build_combined_report(
         )
         unique.setdefault(key, finding)
     findings = sorted(
-        unique.values(), key=lambda item: (item["start"], item["category"], str(item["segment_ids"]))
+        unique.values(),
+        key=lambda item: (item["start"], item["category"], str(item["segment_ids"])),
     )
     categories: dict[str, int] = {}
     for finding in findings:

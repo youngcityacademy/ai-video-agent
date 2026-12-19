@@ -16,8 +16,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import video_agent.assembler as assembler_module  # noqa: E402
-from video_agent.assembly import load_edl  # noqa: E402
 from video_agent.assembler import AssemblyFailed, assemble, build_prep  # noqa: E402
+from video_agent.assembly import load_edl  # noqa: E402
 from video_agent.ffmpeg_manager import FFmpegNotFoundError, discover_ffmpeg  # noqa: E402
 from video_agent.main import main as cli_main  # noqa: E402
 from video_agent.media_scanner import MediaProbeError, probe_media  # noqa: E402

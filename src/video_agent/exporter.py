@@ -214,14 +214,12 @@ def resolve_export_inputs(
 
     if assembly_report is not None:
         report_path = Path(assembly_report).expanduser()
-        explicit = True
     elif caption_report.is_file():
         report_document = _read_json(caption_report, "Caption report")
         value = report_document.get("assembly_report")
         if not isinstance(value, str) or not value:
             raise ExportError("Caption report has no assembly_report reference.")
         report_path = Path(value)
-        explicit = False
     else:
         raise ExportError(
             "Caption report is missing; pass --assembly-report explicitly."
@@ -261,7 +259,11 @@ def _duration_check(
     expected = final_output.get("duration_seconds") if isinstance(final_output, dict) else None
     actual = info.duration_seconds
     if expected is None or actual is None:
-        return Check("video duration matches assembly metadata", "warn", "duration not recorded in one of the documents")
+        return Check(
+            "video duration matches assembly metadata",
+            "warn",
+            "duration not recorded in one of the documents",
+        )
     tolerance = max(DURATION_TOLERANCE_MIN, expected * DURATION_TOLERANCE_RATIO)
     if abs(actual - float(expected)) <= tolerance:
         return Check(
@@ -270,7 +272,8 @@ def _duration_check(
         )
     return Check(
         "video duration matches assembly metadata", "fail",
-        f"video duration {actual:.3f}s differs from assembly duration {float(expected):.3f}s (tolerance {tolerance:.2f}s)",
+        f"video duration {actual:.3f}s differs from assembly duration "
+        f"{float(expected):.3f}s (tolerance {tolerance:.2f}s)",
     )
 
 
@@ -295,7 +298,9 @@ def validate_export(inputs: ExportInputs, tools: FFmpegTools) -> ValidationResul
         Check(
             "optional caption report",
             "pass" if inputs.caption_report else "warn",
-            str(inputs.caption_report) if inputs.caption_report else "not found; reported as a warning",
+            str(inputs.caption_report)
+            if inputs.caption_report
+            else "not found; reported as a warning",
         )
     )
     if any(check.status == "fail" for check in checks[: len(required)]):
@@ -304,7 +309,12 @@ def validate_export(inputs: ExportInputs, tools: FFmpegTools) -> ValidationResul
     try:
         info = probe_media(tools.ffprobe, inputs.video)
         checks.append(
-            Check("video readable", "pass", f"{info.width}x{info.height} {info.video_codec}, {info.duration_seconds}s")
+            Check(
+                "video readable",
+                "pass",
+                f"{info.width}x{info.height} {info.video_codec}, "
+                f"{info.duration_seconds}s",
+            )
         )
     except MediaProbeError as exc:
         checks.append(Check("video readable", "fail", str(exc)))
@@ -331,7 +341,8 @@ def validate_export(inputs: ExportInputs, tools: FFmpegTools) -> ValidationResul
     if info is not None and "assembly report" in documents:
         checks.append(_duration_check(info, documents["assembly report"]))
 
-    srt_cues = vtt_cues = None
+    srt_cues: list[tuple[float, float, str]] | None = None
+    vtt_cues: list[tuple[float, float, str]] | None = None
     for label, path, parser, store in (
         ("SRT", inputs.srt, parse_srt, "srt"),
         ("VTT", inputs.vtt, parse_vtt, "vtt"),
@@ -347,10 +358,14 @@ def validate_export(inputs: ExportInputs, tools: FFmpegTools) -> ValidationResul
             checks.append(Check(f"{label} is valid", "fail", str(exc)))
 
     if info is not None and info.duration_seconds:
-        for label, cues in (("SRT", srt_cues), ("VTT", vtt_cues)):
-            if not cues:
+        caption_sets: dict[str, list[tuple[float, float, str]] | None] = {
+            "SRT": srt_cues,
+            "VTT": vtt_cues,
+        }
+        for label, caption_cues in caption_sets.items():
+            if not caption_cues:
                 continue
-            last_end = max(cue[1] for cue in cues)
+            last_end = max(cue[1] for cue in caption_cues)
             limit = info.duration_seconds + CAPTION_END_TOLERANCE
             checks.append(
                 Check(
@@ -442,15 +457,23 @@ def create_export(
             }
             for _, destination in copied
         ]
+        video_relative = "video/final_video.mp4"
+        caption_paths = {
+            "srt": "captions/subtitles.srt",
+            "vtt": "captions/subtitles.vtt",
+        }
+        metadata_paths = {
+            "transcript": "metadata/transcript.json",
+            "assembly_report": "metadata/assembly_report.json",
+            "edl": "metadata/edl.json",
+            "caption_report": "metadata/caption_report.json"
+            if inputs.caption_report
+            else None,
+        }
         package = {
-            "video": "video/final_video.mp4",
-            "captions": {"srt": "captions/subtitles.srt", "vtt": "captions/subtitles.vtt"},
-            "metadata": {
-                "transcript": "metadata/transcript.json",
-                "assembly_report": "metadata/assembly_report.json",
-                "edl": "metadata/edl.json",
-                "caption_report": "metadata/caption_report.json" if inputs.caption_report else None,
-            },
+            "video": video_relative,
+            "captions": caption_paths,
+            "metadata": metadata_paths,
         }
         manifest = {
             "schema_version": 1,
@@ -477,16 +500,18 @@ def create_export(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         (temporary / "validation_report.json").write_text(
-            json.dumps(_validation_document(inputs.job_id, result), ensure_ascii=False, indent=2) + "\n",
+            json.dumps(
+                _validation_document(inputs.job_id, result), ensure_ascii=False, indent=2
+            )
+            + "\n",
             encoding="utf-8",
         )
 
         # Every manifest path must resolve inside the finished package.
         for relative in (
-            package["video"],
-            package["captions"]["srt"],
-            package["captions"]["vtt"],
-            *[value for value in package["metadata"].values() if value],
+            video_relative,
+            *caption_paths.values(),
+            *[value for value in metadata_paths.values() if value],
         ):
             if not (temporary / relative).is_file():
                 raise ExportError(f"Manifest path does not resolve: {relative}")

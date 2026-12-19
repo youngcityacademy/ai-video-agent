@@ -15,10 +15,10 @@ import json
 import math
 import shutil
 import subprocess
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -67,7 +67,7 @@ class VisualMedia:
     audio_codec: str | None
     audio_duration: float | None
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "source_path": self.source_path,
             "size_bytes": self.size_bytes,
@@ -100,8 +100,10 @@ def _float(value: object) -> float | None:
 
 
 def _int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
     try:
-        return int(value)  # type: ignore[arg-type]
+        return int(value)
     except (TypeError, ValueError):
         return None
 
@@ -205,13 +207,13 @@ def _frame_metrics(image_path: Path) -> tuple[float, int, tuple[float, ...], np.
     normalized = tuple(
         round(float(value) / gray.size, 4) for value in histogram
     )
-    return brightness, int(gray.max()), normalized, gray
+    return brightness, int(np.max(gray)), normalized, gray
 
 
 def histogram_distance(left: tuple[float, ...], right: tuple[float, ...]) -> float:
     """Total-variation distance between two normalized histograms (0..1)."""
 
-    return round(0.5 * sum(abs(a - b) for a, b in zip(left, right)), 4)
+    return round(0.5 * sum(abs(a - b) for a, b in zip(left, right, strict=True)), 4)
 
 
 def frame_change(previous: SampledFrame, current: SampledFrame) -> float:
@@ -303,12 +305,12 @@ def detect_scenes(
     *,
     threshold: float,
     min_scene: float,
-) -> list[dict[str, object]]:
+) -> dict[str, Any]:
     """Group frames into scenes at strong sampled-frame changes."""
 
-    boundaries: list[dict[str, object]] = []
+    boundaries: list[dict[str, Any]] = []
     last_boundary = 0.0
-    for previous, current in zip(frames, frames[1:]):
+    for previous, current in zip(frames, frames[1:], strict=False):
         score = frame_change(previous, current)
         if score < threshold * 0.8:
             continue
@@ -355,7 +357,7 @@ def detect_scenes(
     if accepted[-1] < duration:
         accepted.append(duration)
     scenes = []
-    for index, (start, end) in enumerate(zip(accepted, accepted[1:])):
+    for index, (start, end) in enumerate(zip(accepted, accepted[1:], strict=False)):
         if end - start <= 0:
             continue
         scene_frames = [
@@ -390,10 +392,10 @@ def detect_black_intervals(
     interval: float,
     black_threshold: float,
     dark_review: float,
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """Group dark sampled frames into measured black/near-black intervals."""
 
-    findings: list[dict[str, object]] = []
+    findings: list[dict[str, Any]] = []
 
     def classify(frame: SampledFrame) -> str | None:
         if frame.brightness <= COMPLETE_BLACK_LUMA and frame.max_luma <= COMPLETE_BLACK_MAX:
@@ -442,7 +444,7 @@ def detect_black_intervals(
 
 
 def _flush_black(
-    findings: list[dict[str, object]],
+    findings: list[dict[str, Any]],
     run: list[SampledFrame],
     run_class: str | None,
     frames: list[SampledFrame],
@@ -488,16 +490,16 @@ def detect_freeze_candidates(
     *,
     freeze_diff: float,
     freeze_min: float,
-) -> tuple[list[dict[str, object]], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     """Find runs of visually identical samples that may be a frozen picture."""
 
     warnings: list[str] = []
-    findings: list[dict[str, object]] = []
+    findings: list[dict[str, Any]] = []
     run_start: float | None = None
     run_max_diff = 0.0
     run_samples = 0
     run_pairs = 0
-    for previous, current in zip(frames, frames[1:]):
+    for previous, current in zip(frames, frames[1:], strict=False):
         diff = current.difference if current.difference is not None else 255.0
         if diff <= freeze_diff:
             if run_start is None:
@@ -520,7 +522,7 @@ def detect_freeze_candidates(
 
 
 def _flush_freeze(
-    findings: list[dict[str, object]],
+    findings: list[dict[str, Any]],
     warnings: list[str],
     start: float,
     end: float,
@@ -556,15 +558,15 @@ def _flush_freeze(
 
 def select_representatives(
     frames: list[SampledFrame],
-    scenes: list[dict[str, object]],
+    scenes: list[dict[str, Any]],
     *,
     max_per_scene: int,
     persistent_dir: Path,
-) -> list[dict[str, object]]:
+) -> list[dict[str, Any]]:
     """Pick and persist representative frames for every scene."""
 
     persistent_dir.mkdir(parents=True, exist_ok=True)
-    chosen: list[dict[str, object]] = []
+    chosen: list[dict[str, Any]] = []
     by_index = {frame.index: frame for frame in frames}
     for scene in scenes:
         candidates = [
@@ -607,13 +609,13 @@ def select_representatives(
 
 
 def analyze_continuity(
-    frames: list[SampledFrame], scenes: list[dict[str, object]]
-) -> list[dict[str, object]]:
+    frames: list[SampledFrame], scenes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Evidence-based comparisons between adjacent scenes."""
 
-    findings: list[dict[str, object]] = []
+    findings: list[dict[str, Any]] = []
     by_index = {frame.index: frame for frame in frames}
-    for left, right in zip(scenes, scenes[1:]):
+    for left, right in zip(scenes, scenes[1:], strict=False):
         left_frames = [by_index[i] for i in left["frame_indices"] if i in by_index]
         right_frames = [by_index[i] for i in right["frame_indices"] if i in by_index]
         if not left_frames or not right_frames:
@@ -622,7 +624,20 @@ def analyze_continuity(
         distance = histogram_distance(last.histogram, first.histogram)
         delta = round(abs(last.brightness - first.brightness), 2)
 
-        def note(category: str, explanation: str, confidence: str, action: str) -> None:
+        # Default arguments bind the loop values now: the helper must never
+        # read a later iteration's variables.
+        def note(
+            category: str,
+            explanation: str,
+            confidence: str,
+            action: str,
+            *,
+            left: dict = left,
+            right: dict = right,
+            first=first,
+            distance: float = distance,
+            delta: float = delta,
+        ) -> None:
             findings.append(
                 {
                     "category": category,
@@ -680,7 +695,7 @@ def analyze_video(
     dark_review: float = DEFAULT_DARK_REVIEW,
     freeze_min: float = DEFAULT_FREEZE_MIN,
     max_representatives: int = 2,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Run every visual pass and return the analysis sections."""
 
     work = Path(work_dir)

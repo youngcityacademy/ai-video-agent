@@ -110,7 +110,8 @@ def _parse_clip(
     end = _require(entry, "end", where)
 
     try:
-        video = resolve_video(videos, selector)
+        selector_value: str | int = selector if isinstance(selector, int) else str(selector)
+        video = resolve_video(videos, selector_value)
         segment = build_segment(video, str(start), str(end))
     except SelectionError as exc:
         raise BatchJobError(f"{where}: {exc}") from None
@@ -151,11 +152,12 @@ def load_batch_job(path: str | Path) -> BatchJob:
         raise BatchJobError("job: 'clips' must be a non-empty list.")
 
     job_id = document.get("job_id")
-    if job_id is not None:
-        if not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id):
-            raise BatchJobError(
-                "job: job_id must be 1-64 characters of letters, digits, '.', '_' or '-'."
-            )
+    if job_id is not None and (
+        not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id)
+    ):
+        raise BatchJobError(
+            "job: job_id must be 1-64 characters of letters, digits, '.', '_' or '-'."
+        )
 
     output_dir = document.get("output_dir")
     resolved_output = (

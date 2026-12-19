@@ -22,12 +22,14 @@ NEAR_DUPLICATE_RATIO = 0.9
 NEAR_DUPLICATE_WORDS = 4
 KEY_PHRASE_LIMIT = 5
 
-STOPWORDS = frozenset(
-    "a an and are as at be but by for from had has have he her his i if in is it "
-    "its just me my no not of on or our she so than that the their them then "
-    "there they this to up was we were what when where which who will with you "
-    "your".split()
-)
+STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from",
+    "had", "has", "have", "he", "her", "his", "i", "if", "in", "is", "it",
+    "its", "just", "me", "my", "no", "not", "of", "on", "or", "our", "she",
+    "so", "than", "that", "the", "their", "them", "then", "there", "they",
+    "this", "to", "up", "was", "we", "were", "what", "when", "where",
+    "which", "who", "will", "with", "you", "your",
+})
 
 
 class EditAnalysisError(ValueError):
@@ -201,11 +203,12 @@ def load_transcript(path: str | Path) -> TranscriptDocument:
                 problems=problems,
             )
         )
+    engine = document.get("engine")
     return TranscriptDocument(
         path=str(source),
         job_id=document.get("job_id"),
         source_edl=document.get("source_edl"),
-        engine=document.get("engine") if isinstance(document.get("engine"), dict) else {},
+        engine=engine if isinstance(engine, dict) else {},
         clips=tuple(normalized),
     )
 
@@ -331,7 +334,7 @@ def _find_gaps(
 ) -> list[Finding]:
     findings = []
     for clip in clips:
-        for previous, following in zip(clip.segments, clip.segments[1:]):
+        for previous, following in zip(clip.segments, clip.segments[1:], strict=False):
             gap = round(following.start - previous.end, 3)
             if gap >= gap_threshold:
                 findings.append(
@@ -413,11 +416,11 @@ def _find_key_phrases(clips: tuple[ClipTranscript, ...]) -> list[Finding]:
                 for token in WORD.findall(segment.text)
                 if token.lower() not in STOPWORDS and len(token) > 2
             ]
-            for first, second in zip(tokens, tokens[1:]):
+            for first, second in zip(tokens, tokens[1:], strict=False):
                 phrase = f"{first} {second}"
                 counts[phrase] += 1
                 locations.setdefault(phrase, []).append(segment)
-    findings = []
+    findings: list[Finding] = []
     for phrase, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         if count < 2 or len(findings) >= KEY_PHRASE_LIMIT:
             break

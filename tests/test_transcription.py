@@ -415,7 +415,6 @@ class RealModelTests(unittest.TestCase):
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 self.skipTest(f"Windows SAPI is not usable here: {exc}")
-            samples = extract_audio(tools.ffmpeg, wav)
             model = create_model(model_dir=model_dir)
             record = transcribe_clip(
                 model, tools, clip_id="clip_000", clip_index=0, source_path=wav

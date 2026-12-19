@@ -114,7 +114,7 @@ def format_prep(prep: AssemblyPrep) -> str:
         + (f"  ({prep.codec_fallback_reason})" if prep.codec_fallback_reason else ""),
         "Input clips:",
     ]
-    for clip, info in zip(prep.plan.clips, prep.clip_infos):
+    for clip, info in zip(prep.plan.clips, prep.clip_infos, strict=True):
         lines.append(
             f"    [{clip.position}] {clip.path.name}: "
             f"{info.width}x{info.height} @ {info.frame_rate} fps "

@@ -44,11 +44,10 @@ def _transcript(*clips: dict) -> dict:
 
 class AssemblyTimingTests(unittest.TestCase):
     def _write(self, document: object) -> Path:
-        temporary = tempfile.NamedTemporaryFile(
+        with tempfile.NamedTemporaryFile(
             "w", suffix=".json", delete=False, encoding="utf-8"
-        )
-        temporary.write(json.dumps(document))
-        temporary.close()
+        ) as temporary:
+            temporary.write(json.dumps(document))
         self.addCleanup(Path(temporary.name).unlink)
         return Path(temporary.name)
 

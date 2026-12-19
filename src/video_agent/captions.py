@@ -331,9 +331,19 @@ def refine_cues(
         if result and start < result[-1].end:
             new_start = result[-1].end
             if end - new_start < MIN_REFINED_CUE:
-                note("dropped", "overlaps the previous cue", {"start": start, "end": end, "text": cue.text}, {})
+                note(
+                    "dropped",
+                    "overlaps the previous cue",
+                    {"start": start, "end": end, "text": cue.text},
+                    {},
+                )
                 continue
-            note("trimmed", "start moved after the previous cue", {"start": start, "end": end}, {"start": new_start, "end": end})
+            note(
+                "trimmed",
+                "start moved after the previous cue",
+                {"start": start, "end": end},
+                {"start": new_start, "end": end},
+            )
             start = new_start
         if end - start < min_duration:
             next_start = expanded[position + 1].start if position + 1 < len(expanded) else None
@@ -342,7 +352,12 @@ def refine_cues(
                 limit = min(limit, final_duration)
             new_end = min(start + min_duration, limit)
             if new_end > end:
-                note("extended", "short cue extended into following silence", {"start": start, "end": end}, {"start": start, "end": round(new_end, 3)})
+                note(
+                    "extended",
+                    "short cue extended into following silence",
+                    {"start": start, "end": end},
+                    {"start": start, "end": round(new_end, 3)},
+                )
                 end = new_end
         result.append(
             replace(cue, start=round(start, 3), end=round(end, 3))
@@ -411,7 +426,10 @@ def build_caption_report(
             "adjustments": len(changes),
             "final_duration_seconds": final_duration,
         },
-        "outputs": {"srt": str(srt_path) if srt_path else None, "vtt": str(vtt_path) if vtt_path else None},
+        "outputs": {
+            "srt": str(srt_path) if srt_path else None,
+            "vtt": str(vtt_path) if vtt_path else None,
+        },
         "warnings": warnings,
         "dropped": dropped,
         "adjustments": changes,
