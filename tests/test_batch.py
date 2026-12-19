@@ -97,6 +97,14 @@ class BatchDescriptorTests(unittest.TestCase):
         with self.assertRaises(BatchJobError):
             load_batch_job(self._job("{not json"))
 
+    def test_utf8_bom_is_tolerated(self) -> None:
+        path = self.root / "bom_job.json"
+        path.write_text(
+            json.dumps(self._valid()), encoding="utf-8-sig"
+        )  # PowerShell 5.1 style
+        job = load_batch_job(path)
+        self.assertEqual(len(job.clips), 1)
+
     def test_non_object_rejected(self) -> None:
         with self.assertRaises(BatchJobError):
             load_batch_job(self._job("[]"))

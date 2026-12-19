@@ -428,6 +428,7 @@ def detect_black_intervals(
                     "end": round(min(frame.timestamp + interval, duration), 3),
                     "duration": round(min(interval, duration - frame.timestamp), 3),
                     "classification": "dark_questionable",
+                    "extent": "brief",
                     "threshold": dark_review,
                     "measurements": {
                         "mean_luma": frame.brightness,

@@ -137,7 +137,8 @@ def load_batch_job(path: str | Path) -> BatchJob:
     if not job_path.is_file():
         raise BatchJobError(f"Job file not found: {job_path}")
     try:
-        document = json.loads(job_path.read_text(encoding="utf-8"))
+        # utf-8-sig tolerates the BOM PowerShell 5.1 writes with -Encoding UTF8.
+        document = json.loads(job_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise BatchJobError(f"Job file is not valid JSON: {exc}") from exc
     if not isinstance(document, dict):

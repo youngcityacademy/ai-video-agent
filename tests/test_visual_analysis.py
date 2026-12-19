@@ -209,6 +209,7 @@ class VisualAnalysisTests(unittest.TestCase):
         self.assertTrue(findings)
         self.assertEqual(findings[0]["classification"], "dark_questionable")
         self.assertEqual(findings[0]["confidence"], "low")
+        self.assertEqual(findings[0]["extent"], "brief")
 
     def test_no_black_findings_in_normal_video(self) -> None:
         media, frames, _ = self._sample(self.moving, "not_black")
