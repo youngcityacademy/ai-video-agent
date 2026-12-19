@@ -193,6 +193,20 @@
   validator; stale caption reports can shadow newer ones on export.
 - Details: `docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`.
 
+## M11 - Real-world validation
+
+- [x] Full M1-M10 chain executed on owner-approved footage (OneDrive
+      `VideosDropshippingDay-1`): all nine stages exit 0, export 18/18 checks,
+      review 120.084 s at 1280x720.
+- [x] Source SHA-256 hashes unchanged before/after.
+- [x] CapCut draft export: verdict **not established** (undocumented
+      version-specific schema, machine-specific platform fields, import
+      unverifiable without a supervised CapCut GUI test). Validated
+      alternatives: M6 export package and M8 plan EDL.
+- [ ] GitHub publication: blocked on `gh` authentication and legal copyright
+      holder confirmation.
+- Details: `docs/agent/M11_REAL_WORLD_VALIDATION.md`.
+
 ## Post-M10: GitHub readiness pass
 
 - [x] Packaging metadata (`pyproject.toml`) with a `video-agent` console

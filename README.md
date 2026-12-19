@@ -25,6 +25,7 @@ All milestones are complete and tested on the target laptop:
 | M8 | Transcript-driven edit planning with explicit approvals |
 | M9 | Visual scene analysis and combined M8/M9 evidence reports |
 | M10 | Robustness hardening from real-world findings |
+| M11 | Real-footage pipeline validation; CapCut draft-export verdict documented |
 
 Real-world validation against an actual CapCut project is documented in
 [`docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`](docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md).
