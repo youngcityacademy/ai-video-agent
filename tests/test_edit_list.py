@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,28 @@ def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def _canonical(path: object) -> str:
+    """Filesystem-aware identity: long name, real case, normalized separators.
+
+    Windows may hand out 8.3 short paths (RUNNER~1) or different case for the
+    same location, so raw string comparison is not a path comparison.
+    """
+
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
+def _short_path(path: Path) -> str:
+    """The 8.3 short form on Windows (the long form if 8.3 is disabled)."""
+
+    if os.name != "nt":
+        return str(path)
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    written = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024)
+    return buffer.value if written else str(path)
 
 
 def _make_video(ffmpeg: Path, destination: Path, duration: int = 4) -> None:
@@ -165,8 +188,21 @@ class CutCliIntegrationTests(unittest.TestCase):
         manifest = json.loads((job / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["summary"]["clips_created"], 2)
         self.assertEqual(manifest["summary"]["failed_segments"], 0)
-        self.assertEqual(manifest["clips"][0]["source_path"], str(self.source))
+        # Compare filesystem identity, not raw strings: Windows may represent
+        # the same location as an 8.3 short path on CI and a long path here.
+        self.assertEqual(
+            _canonical(manifest["clips"][0]["source_path"]), _canonical(self.source)
+        )
         self.assertEqual(_sha256(self.manifest_path), manifest_before)
+
+    def test_equivalent_windows_path_representations(self) -> None:
+        source = self.source
+        self.assertEqual(_canonical(str(source).replace("\\", "/")), _canonical(source))
+        if os.name == "nt":
+            upper_drive = str(source)[0].upper() + str(source)[1:]
+            self.assertEqual(_canonical(upper_drive), _canonical(source))
+            short = Path(_short_path(source.parent)) / source.name
+            self.assertEqual(_canonical(short), _canonical(source))
 
     def test_invalid_selection_is_rejected(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()) as stderr:

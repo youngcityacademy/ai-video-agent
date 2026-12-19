@@ -50,8 +50,24 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn("No working FFmpeg/FFprobe pair", str(caught.exception))
 
     def test_oldest_matching_install_is_skipped_for_newest(self) -> None:
-        tools = _real_tools()
-        self.assertRegex(tools.ffmpeg.parent.name, r"^\d+(\.\d+)+$")
+        # Isolated from the machine's real CapCut folder and PATH: numeric
+        # ordering (9.10 > 9.9) is verified without executing any binary.
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for version in ("9.9.9", "9.10.0"):
+                folder = root / version
+                folder.mkdir()
+                (folder / "ffmpeg.exe").write_bytes(b"stub")
+                (folder / "ffprobe.exe").write_bytes(b"stub")
+            with mock.patch(
+                "video_agent.ffmpeg_manager._run_version",
+                side_effect=lambda executable: f"{executable.parent.name} version",
+            ):
+                discovered = discover_ffmpeg(capcut_root=root)
+        self.assertEqual(discovered.ffmpeg.parent.name, "9.10.0")
+        self.assertEqual(discovered.ffprobe.parent.name, "9.10.0")
 
     def test_partial_explicit_paths_rejected(self) -> None:
         with self.assertRaises(FFmpegNotFoundError):

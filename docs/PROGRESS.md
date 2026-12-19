@@ -193,6 +193,17 @@
   validator; stale caption reports can shadow newer ones on export.
 - Details: `docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`.
 
+## Post-M11: CI repair (published repository)
+
+- [x] `test_edit_list` compares filesystem identity (canonical long path)
+      instead of raw path strings - Windows CI hands out 8.3 short paths
+      (`RUNNER~1`) for the same location. Regression test added for
+      equivalent Windows path representations (separators, case, 8.3).
+- [x] `test_ffmpeg_manager` CapCut-preference test now uses isolated
+      synthetic version folders (9.9.9 vs 9.10.0) instead of the machine's
+      real installation, so it cannot pick up a PATH executable on CI; the
+      PATH fallback keeps its own dedicated test.
+
 ## M11 - Real-world validation
 
 - [x] Full M1-M10 chain executed on owner-approved footage (OneDrive
