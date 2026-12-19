@@ -20,10 +20,10 @@ jobs:
 
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -46,9 +46,6 @@ jobs:
           where.exe ffmpeg
           where.exe ffprobe
 
-      - name: Compile check
-        run: python -m compileall -q src tests
-
       - name: Run the full test suite
         env:
           PYTHONPATH: src
@@ -58,3 +55,64 @@ jobs:
         run: |
           video-agent --help
           video-agent doctor
+
+  quality:
+    name: Static analysis (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Install analysis tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install ruff==0.17.8 mypy==2.5.0
+
+      - name: Lint (Ruff)
+        run: python -m ruff check src tests
+
+      - name: Type check (mypy)
+        run: python -m mypy src
+
+      - name: Compile check
+        run: python -m compileall -q src tests
+
+  dependency-audit:
+    # ADVISORY, not a release gate: it depends on the external advisory
+    # database and a network service, which must never block a build. Its
+    # result is still visible in the run summary.
+    name: Dependency audit + SBOM (advisory)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Install audit tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pip-audit cyclonedx-bom
+
+      - name: Vulnerability audit
+        run: python -m pip_audit -r requirements.txt --progress-spinner off
+
+      - name: Generate SBOM (CycloneDX)
+        run: python -m cyclonedx_py requirements requirements.txt --output-file sbom.cdx.json
+
+      - name: SBOM summary
+        run: python -c "import json; doc=json.load(open('sbom.cdx.json')); print(doc['bomFormat'], doc['specVersion'], len(doc['components']), 'components')"
