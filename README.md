@@ -240,3 +240,4 @@ MIT - see [`LICENSE`](LICENSE). Copyright (c) 2026 Jayson Mbugua.
 - No credentials, tokens or personal data are stored by this project.
 - It never uploads footage anywhere; all processing is local.
 - Generated artifacts, models and virtual environments are git-ignored.
+- Threat model, controls, SBOM and incident response: [`docs/SECURITY.md`](docs/SECURITY.md).
