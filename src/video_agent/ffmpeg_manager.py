@@ -128,8 +128,26 @@ def discover_ffmpeg(
         except FFmpegNotFoundError as exc:
             problems.append(f"{app_dir.name}: {exc}")
 
+    # Fall back to a normal installation on PATH (portable machines, CI).
+    import shutil
+
+    path_ffmpeg = shutil.which("ffmpeg")
+    path_ffprobe = shutil.which("ffprobe")
+    if path_ffmpeg and path_ffprobe:
+        try:
+            return FFmpegTools(
+                ffmpeg=Path(path_ffmpeg),
+                ffprobe=Path(path_ffprobe),
+                ffmpeg_version=_run_version(Path(path_ffmpeg)),
+                ffprobe_version=_run_version(Path(path_ffprobe)),
+            )
+        except FFmpegNotFoundError as exc:
+            problems.append(f"PATH: {exc}")
+    else:
+        problems.append("PATH: ffmpeg/ffprobe not found")
+
     detail = "; ".join(problems) if problems else "no CapCut installations found"
     raise FFmpegNotFoundError(
         f"No working FFmpeg/FFprobe pair under {root} ({detail}). "
-        "Install CapCut or pass --ffmpeg/--ffprobe explicitly."
+        "Install CapCut or FFmpeg, or pass --ffmpeg/--ffprobe explicitly."
     )

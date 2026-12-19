@@ -41,9 +41,12 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("ffprobe version", tools.ffprobe_version)
 
     def test_missing_capcut_root_raises_useful_error(self) -> None:
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaises(FFmpegNotFoundError) as caught:
-                discover_ffmpeg(capcut_root=temporary)
+            with mock.patch("shutil.which", return_value=None):
+                with self.assertRaises(FFmpegNotFoundError) as caught:
+                    discover_ffmpeg(capcut_root=temporary)
             self.assertIn("No working FFmpeg/FFprobe pair", str(caught.exception))
 
     def test_oldest_matching_install_is_skipped_for_newest(self) -> None:
@@ -53,6 +56,19 @@ class DiscoveryTests(unittest.TestCase):
     def test_partial_explicit_paths_rejected(self) -> None:
         with self.assertRaises(FFmpegNotFoundError):
             discover_ffmpeg(ffmpeg_path="C:/does/not/exist.exe")
+
+    def test_path_fallback_when_capcut_is_missing(self) -> None:
+        from unittest import mock
+
+        tools = _real_tools()
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch(
+                "shutil.which",
+                side_effect=lambda name: str(tools.ffmpeg) if name == "ffmpeg" else str(tools.ffprobe),
+            ):
+                discovered = discover_ffmpeg(capcut_root=temporary)
+        self.assertEqual(discovered.ffmpeg, tools.ffmpeg)
+        self.assertEqual(discovered.ffprobe, tools.ffprobe)
 
     def test_explicit_pair_is_honoured(self) -> None:
         tools = _real_tools()
