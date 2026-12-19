@@ -280,6 +280,10 @@ class TranscriptionTests(unittest.TestCase):
         self.assertEqual(document.engine["vad"]["reason"], "onnx missing")
 
     def test_vad_available_on_this_machine(self) -> None:
+        try:
+            import faster_whisper  # noqa: F401
+        except ImportError:
+            self.skipTest("faster-whisper is not installed in this environment")
         available, reason = transcription_module.vad_available()
         self.assertTrue(available, reason)
 
