@@ -202,6 +202,8 @@ $env:PYTHONPATH = "src"
   synthetic media in temporary folders - never your footage.
 - The real `tiny.en` test is opt-in:
   `$env:VIDEO_AGENT_REAL_MODEL_TEST='1'` (requires the local model, no internet).
+- A Windows GitHub Actions workflow (`.github/workflows/windows-ci.yml`) runs
+  the compile check, the full suite and CLI smoke tests on every push/PR.
 
 ## Troubleshooting
 
@@ -230,9 +232,9 @@ update the docs with the code.
 
 ## License
 
-No license has been chosen yet. **MIT is recommended** for reuse and
-contributions, but the owner must approve it before publication - nothing is
-granted until a `LICENSE` file is added.
+MIT - see [`LICENSE`](LICENSE). The copyright holder is recorded as the Git
+author identity `youngcityacademy`; the owner can replace it with a legal name
+before publication.
 
 ## Security & privacy
 

@@ -202,6 +202,10 @@
 - [x] Fixes: dark-questionable findings now carry their `extent`; batch job
       files with a UTF-8 BOM are accepted (PowerShell 5.1 default).
 - [x] Secret scan of all tracked files: no credentials found.
+- [x] Windows GitHub Actions CI workflow (compile check, full suite, CLI smoke).
+- [x] MIT LICENSE added (holder: the verified Git author identity).
+- [x] FFmpeg discovery now falls back to a PATH installation when CapCut is
+      absent (makes CI and non-CapCut machines work).
 
 ## Post-M9: robustness hardening (M10)
 
