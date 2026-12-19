@@ -233,9 +233,7 @@ update the docs with the code.
 
 ## License
 
-MIT - see [`LICENSE`](LICENSE). The copyright holder is recorded as the Git
-author identity `youngcityacademy`; the owner can replace it with a legal name
-before publication.
+MIT - see [`LICENSE`](LICENSE). Copyright (c) 2026 Jayson Mbugua.
 
 ## Security & privacy
 
