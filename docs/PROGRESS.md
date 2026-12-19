@@ -193,6 +193,16 @@
   validator; stale caption reports can shadow newer ones on export.
 - Details: `docs/agent/CAPCUT_2011_REAL_WORLD_TEST.md`.
 
+## Post-M10: GitHub readiness pass
+
+- [x] Packaging metadata (`pyproject.toml`) with a `video-agent` console
+      script; editable install verified in the project venv.
+- [x] Professional README, `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`,
+      `.env.example`.
+- [x] Fixes: dark-questionable findings now carry their `extent`; batch job
+      files with a UTF-8 BOM are accepted (PowerShell 5.1 default).
+- [x] Secret scan of all tracked files: no credentials found.
+
 ## Post-M9: robustness hardening (M10)
 
 - [x] M8: potential-boundary decisions between contiguous segments now anchor

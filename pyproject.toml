@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-video-agent"
+version = "0.1.0"
+description = "Local, deterministic video ingestion, cutting, assembly, transcription, captioning, edit planning and visual analysis for low-spec Windows machines."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "Pillow>=10",
+]
+
+[project.optional-dependencies]
+# Speech transcription/captions (M5b). Installed separately because the
+# engine is ~100 MB and only needed for the transcribe/caption commands.
+speech = [
+    "faster-whisper==1.2.1",
+]
+
+[project.scripts]
+video-agent = "video_agent.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
